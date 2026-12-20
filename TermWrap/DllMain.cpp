@@ -48,6 +48,18 @@ void WINAPI SvchostPushServiceGlobals(void* lpGlobalData)
 	_SvchostPushServiceGlobals(lpGlobalData);
 }
 
+// Never let a patch-search fault take TermService down: on any exception, log it and let
+// termsrv.dll run unpatched (stock single-session) instead of crashing the service.
+static void safePatch(HMODULE h)
+{
+	__try {
+		patch(h);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		OutputDebugStringA("TermWrap: exception while patching termsrv.dll, continuing without the remaining patches\n");
+	}
+}
+
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
 {
 	if (fdwReason == DLL_PROCESS_ATTACH) {
@@ -58,7 +70,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
 		_SvchostPushServiceGlobals = (SVCHOSTPUSHSERVICEGLOBALS)GetProcAddress(hMod, "SvchostPushServiceGlobals");
 
 		SetThreadsState(false);
-		patch(hMod);
+		safePatch(hMod);
 		SetThreadsState(true);
 	}
 	else if (fdwReason == DLL_PROCESS_DETACH)
