@@ -1,47 +1,64 @@
-# TermWrap
+# TermServ Manager
 
-My rewrite of [rdpwrap](https://github.com/stascorp/rdpwrap)
+**Unofficial** multi-session RDP for Windows 10/11, built on [llccd/TermWrap](https://github.com/llccd/TermWrap). It patches `termsrv.dll` in memory at runtime, with no ini file and no offset tables, and is growing into a background service with a single GUI and a tray app.
 
-## Compared to original rdpwrap
+> Not affiliated with or endorsed by Microsoft. "Windows" and "Remote Desktop" are Microsoft trademarks. Allowing several concurrent RDP sessions on a client edition of Windows may not be permitted by your Windows licence. Check your own licensing before you deploy this.
 
-1. Integrated [RDPWrapOffsetFinder](https://github.com/llccd/RDPWrapOffsetFinder), patch offsets are automatically searched, and will survive after installing updates
+## Project status
 
-2. Improved SingleUserPatch which patches all two possible locations
+**Early.** Today the code is [TermWrap v0.7](https://github.com/llccd/TermWrap/releases/tag/v0.7) (upstream `master` at `34029fc`), imported with its full history and not yet modified. TermServ Manager has no release of its own yet. Until it does, use [TermWrap's releases](https://github.com/llccd/TermWrap/releases) and the install steps in its README.
 
-3. Enabled camera and USB redirection for all SKUs by additional wrap of UmRdpService
+| Area | Status |
+|---|---|
+| Engine: runtime patch search in `termsrv.dll` (TermWrap) | ✅ Imported from upstream |
+| UmWrap (camera/USB redirection) and EndpWrap (audio recording redirection) | ✅ Imported from upstream |
+| Zydis linked statically, so no Visual C++ Redistributable is needed | 🔲 Planned |
+| Report which patches were found and which were skipped | 🔲 Planned |
+| Windows service: health checks, repair of the `ServiceDll` setting, Event Log | 🔲 Planned |
+| One GUI with a tray icon: status, sessions, settings, logs, install and uninstall | 🔲 Planned |
+| Pre-reboot check: test a `termsrv.dll` that Windows Update has staged before it goes live | 🔲 Planned |
+| CI builds and GitHub releases | 🔲 Planned |
+| Installer and self-update from this repo's releases | 🔲 Planned |
 
-4. Enabled audio recording redirection for all SKUs by additional wrap of rdpendp.dll
+## Goals
 
-5. Experimental ARM64 support (no USB redirection for now)
+- **Self-contained.** No ini file, no offset downloads, no symbol servers and no third-party download sites. Everything is built from source in this repo, and it needs nothing beyond what ships with Windows.
+- **One app.** A Windows service that keeps multi-session working, plus a single GUI and tray icon to install it, watch it and configure it.
+- **Fails loudly.** If a Windows update changes `termsrv.dll` in a way the engine can't handle, say so clearly, ideally before the reboot.
 
-## Usage
+## What's in the repo
 
-### Install
+| Path | What it is |
+|---|---|
+| `TermWrap/` | The main wrapper DLL loaded by TermService (x86/x64). It finds and applies the `termsrv.dll` patches at runtime. |
+| `TermWrapARM64/` | Experimental ARM64 build of the wrapper. |
+| `UmWrap/` | Wrapper for `UmRdpService` that turns on camera and USB redirection on Home and Server editions (x64). |
+| `EndpWrap/` | Wrapper for `rdpendp.dll` that turns on audio recording redirection on Home and Server editions. |
+| `TermWrapTest/`, `UmWrapTest/` | Test harnesses. |
+| `zydis/` | [Zydis](https://github.com/zyantific/zydis) disassembler (git submodule). |
 
-First, ensure [Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) is installed
+## Building
 
-Copy the dlls for your architecture to "%ProgramFiles%\RDP Wrapper\" and merge "Install_termwrap_umwrap.reg" or "Install_termwrap_only.reg", then reboot system
+Requires Visual Studio 2022 (toolset v143) with the *Desktop development with C++* workload.
 
-UmWrap is only needed on server and home editions, Professional/Enterprise editions already has the features enabled. Currently UmWrap only supports x64 system
+```
+git clone --recursive https://github.com/iamromulan/TermServ-Manager.git
+```
 
-### Uninstall
+1. Build Zydis first: open `zydis\msvc\Zydis.sln` and build the **Release MD DLL** configuration for each architecture you need.
+2. Open `TermWrap.sln` and build **Release** for x64 (and Win32 or ARM64 if needed).
 
-Merge "Revert_to_default.reg" and reboot system, then delete files in "%ProgramFiles%\RDP Wrapper\"
+## Credits
 
-### Enable USB redirection
+TermServ Manager stands on the work of many people:
 
-To enable remote desktop USB redirection, additional group policy settings are required:
+- **[llccd](https://github.com/llccd)**: author of [TermWrap](https://github.com/llccd/TermWrap), the engine this project is built on, and of [RDPWrapOffsetFinder](https://github.com/llccd/RDPWrapOffsetFinder), whose offset-search approach TermWrap builds in. Without TermWrap this project would not exist.
+- **TermWrap contributors**: [Black-Seraph](https://github.com/Black-Seraph) (also of [DuoStream](https://github.com/DuoStream/Duo)) and bobo.
+- **[Zydis](https://github.com/zyantific/zydis) / [Zycore](https://github.com/zyantific/zycore-c)** by Florian Bernd and Joel Höner ([zyantific](https://github.com/zyantific)): the x86/x64 disassembler TermWrap uses to locate patch points. MIT licensed.
+- **[Stas'M / binarymaster](https://github.com/stascorp/rdpwrap)**: creator of the original **RDP Wrapper Library**, which started it all. Thanks also to **Fusix** for its C++ port.
+- **[asmtron](https://github.com/asmtron/rdpwrap)**: kept RDP Wrapper alive for years with ini updates, autoupdate and autogeneration.
+- **[sebaxakerhtc](https://github.com/sebaxakerhtc/rdpwrap.ini)**, **affinityv** and the community who maintain `rdpwrap.ini` offsets for every new Windows build.
 
-`Computer Configuration\Administrative Templates\System\Device Installation\Allow remote access to the Plug and Play interface` -> Enabled
+## License
 
-`Computer Configuration\Administrative Templates\Windows Components\Remote Desktop Services\Remote Desktop Session Host\Device and Resource Redirection\Do not allow supported Plug and Play device redirection` -> Disabled
-
-`Computer Configuration\Administrative Templates\Windows Components\Remote Desktop Services\Remote Desktop Connection Client\RemoteFX USB Device Redirection\Allow RDP redirection of other supported RemoteFX USB devices from this computer` -> Enabled
-
-### Notes on audio recording redirection
-
-Just like UmWrap, EndpWrap is only needed on server and home editions. It gets loaded in all applications that play/record remote audio, and may cause some tricky applications to stuck or crash.
-
-To enable audio recording redirection, both the x64 `EndpWrap.dll` and `Zydis.dll` need to be copied to the system32 folder. The x86 `EndpWrap.dll` and `Zydis.dll` also need to be copied to the syswow64 folder. After that, change the following registry entry from `rdpendp.dll` to `EndpWrap.dll`:
-
-`HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp\AudioEnumeratorDll`
+[MIT](LICENSE), the same as TermWrap. Zydis and Zycore keep their own MIT licences in their submodules.
