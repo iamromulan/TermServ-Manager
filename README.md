@@ -6,12 +6,14 @@
 
 ## Project status
 
-**Early.** Today the code is [TermWrap v0.7](https://github.com/llccd/TermWrap/releases/tag/v0.7) (upstream `master` at `34029fc`), imported with its full history and not yet modified. TermServ Manager has no release of its own yet. Until it does, use [TermWrap's releases](https://github.com/llccd/TermWrap/releases) and the install steps in its README.
+**Early.** Today the code is [TermWrap v0.7](https://github.com/llccd/TermWrap/releases/tag/v0.7) (upstream `master` at `34029fc`), imported with its full history, plus the first TermServ Manager changes: safer patching and a setup script. TermServ Manager has no release of its own yet. Until it does, use [TermWrap's releases](https://github.com/llccd/TermWrap/releases) and the install steps in its README.
 
 | Area | Status |
 |---|---|
 | Engine: runtime patch search in `termsrv.dll` (TermWrap) | ✅ Imported from upstream |
 | UmWrap (camera/USB redirection) and EndpWrap (audio recording redirection) | ✅ Imported from upstream |
+| Graceful failure: a missing pattern or a fault while patching leaves TermService running stock instead of crashing it | ✅ First fixes in (`Patch.cpp` guards, guarded `patch()` call) |
+| Setup script `setup/TermServ-Setup.ps1` (Status / Clean / Install / Uninstall). Every install cleans any RDP Wrapper-style install back to stock first, and never turns RDP off | ✅ Working (tested on Windows 11 24H2-based build 26100.10248) |
 | Zydis linked statically, so no Visual C++ Redistributable is needed | 🔲 Planned |
 | Report which patches were found and which were skipped | 🔲 Planned |
 | Windows service: health checks, repair of the `ServiceDll` setting, Event Log | 🔲 Planned |
