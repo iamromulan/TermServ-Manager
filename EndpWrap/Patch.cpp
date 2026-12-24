@@ -9,8 +9,16 @@ void patch(HMODULE hMod)
 	auto pNT = (PIMAGE_NT_HEADERS)(base + pDos->e_lfanew);
 	auto rdata = findSection(pNT, ".rdata");
 	if (!rdata) rdata = findSection(pNT, ".text");
+	if (!rdata) {
+		OutputDebugStringA(".rdata section not found, nothing patched\n");
+		return;
+	}
 
 	auto AudioCaptureAllowed = pattenMatch(base, rdata, AllowAudioCapture, sizeof(AllowAudioCapture));
+	if (AudioCaptureAllowed == -1) {
+		OutputDebugStringA("AllowAudioCapture not found\n");
+		return;
+	}
 
 	ZydisDecoder decoder;
 #ifndef _WIN64
@@ -19,6 +27,10 @@ void patch(HMODULE hMod)
 	min_heap jmpAddr = {};
 
 	auto text = findSection(pNT, ".text");
+	if (!text) {
+		OutputDebugStringA(".text section not found, nothing patched\n");
+		return;
+	}
 	size_t IP = base + text->VirtualAddress;
 	size_t length = text->SizeOfRawData;
 	ZydisDecodedInstruction instruction;
@@ -90,7 +102,10 @@ fin:
 	auto pExceptionDirectory = pNT->OptionalHeader.DataDirectory + IMAGE_DIRECTORY_ENTRY_EXCEPTION;
 	auto FunctionTable = (PRUNTIME_FUNCTION)(base + pExceptionDirectory->VirtualAddress);
 	auto FunctionTableSize = pExceptionDirectory->Size / (DWORD)sizeof(RUNTIME_FUNCTION);
-	if (!FunctionTableSize) return;
+	if (!FunctionTableSize) {
+		OutputDebugStringA("Exception directory not found, nothing patched\n");
+		return;
+	}
 
 	ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
 

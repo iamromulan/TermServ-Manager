@@ -48,6 +48,10 @@ void patch(HMODULE hMod)
 	auto pNT = (PIMAGE_NT_HEADERS)(base + pDos->e_lfanew);
 	auto rdata = findSection(pNT, ".rdata");
 	if (!rdata) rdata = findSection(pNT, ".text");
+	if (!rdata) {
+		OutputDebugStringA(".rdata section not found, nothing patched\n");
+		return;
+	}
 
 	auto PnpRedirectionAllowed = pattenMatch(base, rdata, AllowPnp, sizeof(AllowPnp));
 	if (PnpRedirectionAllowed == -1) {
@@ -59,7 +63,10 @@ void patch(HMODULE hMod)
 	auto pExceptionDirectory = pNT->OptionalHeader.DataDirectory + IMAGE_DIRECTORY_ENTRY_EXCEPTION;
 	auto FunctionTable = (PRUNTIME_FUNCTION)(base + pExceptionDirectory->VirtualAddress);
 	auto FunctionTableSize = pExceptionDirectory->Size / (DWORD)sizeof(RUNTIME_FUNCTION);
-	if (!FunctionTableSize) return;
+	if (!FunctionTableSize) {
+		OutputDebugStringA("Exception directory not found, nothing patched\n");
+		return;
+	}
 
 	auto legacy = false;
 	auto pImportDirectory = pNT->OptionalHeader.DataDirectory + IMAGE_DIRECTORY_ENTRY_IMPORT;

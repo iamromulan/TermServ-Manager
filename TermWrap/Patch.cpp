@@ -662,7 +662,10 @@ fin:
 	auto pExceptionDirectory = pNT->OptionalHeader.DataDirectory + IMAGE_DIRECTORY_ENTRY_EXCEPTION;
 	auto FunctionTable = (PRUNTIME_FUNCTION)(base + pExceptionDirectory->VirtualAddress);
 	auto FunctionTableSize = pExceptionDirectory->Size / (DWORD)sizeof(RUNTIME_FUNCTION);
-	if (!FunctionTableSize) return;
+	if (!FunctionTableSize) {
+		OutputDebugStringA("Exception directory not found, nothing patched\n");
+		return;
+	}
 
 	ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
 	for (DWORD i = 0; i < FunctionTableSize; i++) {
