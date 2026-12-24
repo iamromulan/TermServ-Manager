@@ -81,7 +81,8 @@ $TsPolicy      = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services
 $BuiltinFwRules = 'RemoteDesktop-UserMode-In-TCP', 'RemoteDesktop-UserMode-In-UDP'
 
 # Folders and loose files that RDP Wrapper-style tools leave behind
-$WrapperDirs  = @((Join-Path $env:ProgramFiles 'RDP Wrapper'), (Join-Path $env:ProgramFiles 'TermServ Manager'), $InstallDir) | Select-Object -Unique
+$WrapperDirs  = @((Join-Path $env:ProgramFiles 'RDP Wrapper'), (Join-Path $env:ProgramFiles 'TermServ-Manager'),
+                  (Join-Path $env:ProgramFiles 'TermServ Manager'), $InstallDir) | Select-Object -Unique
 $WrapperFiles = @(
     (Join-Path $Sys32 'rdpwrap.dll'), (Join-Path $Sys32 'rdpwrap.ini'),
     (Join-Path $Sys32 'TermWrap.dll'), (Join-Path $Sys32 'UmWrap.dll'),
