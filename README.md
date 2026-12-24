@@ -42,6 +42,10 @@ Copy the dlls for your architecture to "%ProgramFiles%\RDP Wrapper\" and merge "
 
 UmWrap is only needed on server and home editions, Professional/Enterprise editions already has the features enabled. Currently UmWrap only supports x64 system
 
+### What TermWrap did
+
+Each time the Remote Desktop service starts, TermWrap writes a report to the Windows Application event log (source `TermWrap`): event 1 when every patch was applied, event 2 when some were not found (with the reason for each), event 3 when the search failed and `termsrv.dll` was left unpatched. The setup script shows the same report under Status.
+
 ### Uninstall
 
 With the setup script: choose Uninstall. It goes back to stock Windows and leaves Remote Desktop turned on.

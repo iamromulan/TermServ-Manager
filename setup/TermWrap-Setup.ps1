@@ -79,6 +79,9 @@ $TsKey         = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
 $RdpTcp        = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
 $TsPolicy      = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
 $BuiltinFwRules = 'RemoteDesktop-UserMode-In-TCP', 'RemoteDesktop-UserMode-In-UDP'
+# TermWrap reports what it patched to the Application event log under this source
+$EventSource    = 'TermWrap'
+$EventSourceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$EventSource"
 
 # Folders and loose files that RDP Wrapper-style tools leave behind
 $WrapperDirs  = @((Join-Path $env:ProgramFiles 'RDP Wrapper'), (Join-Path $env:ProgramFiles 'TermServ-Manager'),
@@ -205,6 +208,45 @@ function Get-Engine([string]$ServiceDll) {
     return "UNKNOWN wrapper ($ServiceDll)"
 }
 
+function Register-EventSource {
+    # The report is plain text. Windows' own EventCreate.exe is a message file that shows such
+    # text as it is, so Event Viewer displays it without a "description cannot be found" notice.
+    New-Item -Path $EventSourceKey -Force | Out-Null
+    Set-ItemProperty -Path $EventSourceKey -Name EventMessageFile -Value '%SystemRoot%\System32\EventCreate.exe' -Type ExpandString
+    Set-ItemProperty -Path $EventSourceKey -Name TypesSupported -Value 7 -Type DWord
+}
+
+function Unregister-EventSource {
+    if (Test-Path -LiteralPath $EventSourceKey) { Remove-Item -LiteralPath $EventSourceKey -Recurse -Force }
+}
+
+function Get-LastReport {
+    # The newest report TermWrap wrote: 1 = all patches applied, 2 = some missing, 3 = the search faulted
+    $e = Get-WinEvent -LogName Application -FilterXPath "*[System[Provider[@Name='$EventSource']]]" -MaxEvents 1 -ErrorAction SilentlyContinue
+    if (-not $e) { return $null }
+    $text = if ($e.Properties.Count) { [string]$e.Properties[0].Value } else { '' }
+    $started = $null
+    $tsPid = Get-TermServicePid
+    if ($tsPid) { $started = (Get-Process -Id $tsPid -ErrorAction SilentlyContinue).StartTime }
+    [pscustomobject]@{
+        Time    = $e.TimeCreated
+        Id      = $e.Id
+        Text    = $text
+        Summary = (($text -split "`r?`n")[0] -replace '^termsrv\.dll \S+: ', '')
+        # The engine writes its report as the service starts. Anything else (a report from an earlier
+        # start, or one written by a test tool) does not describe the running service.
+        Current = ($started -and $e.TimeCreated -ge $started.AddSeconds(-5) -and $e.TimeCreated -le $started.AddMinutes(2))
+    }
+}
+
+function Show-LastReport([switch]$Full) {
+    $r = Get-LastReport
+    if (-not $r -or -not $r.Current) { return }
+    $line = "  Engine report  : $($r.Summary)"
+    if ($r.Id -eq 1) { Write-Host $line } else { Write-Host $line -ForegroundColor Yellow }
+    if ($Full -or $r.Id -ne 1) { ($r.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Host "                   $_" } }
+}
+
 function Get-WrapperTasks {
     @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {
         $t = $_
@@ -249,6 +291,7 @@ function Show-Summary {
     $line = "  Remote Desktop : {0}, service {1}, {2}" -f $(if ($rdp) { 'on' } else { 'OFF' }), $svc.Status.ToString().ToLower(),
         $(if ($listen) { "listening on port $(Get-RdpPort)" } else { 'NOT listening' })
     if ($rdp -and -not $listen) { Write-Host $line -ForegroundColor Yellow } else { Write-Host $line }
+    Show-LastReport
 }
 
 function Show-Status {
@@ -261,6 +304,13 @@ function Show-Status {
     Write-Host ("Engine           : {0}" -f (Get-Engine $s.TermServiceDll))
     Write-Host ("TermService      : {0} (PID {1}), ServiceDll = {2}" -f $svc.State, $svc.ProcessId, $s.TermServiceDll)
     Write-Host ("Loaded wrapper   : {0}" -f $(if ($loaded.Count) { $loaded -join '; ' } else { 'none' }))
+    $rep = Get-LastReport
+    if ($rep -and $rep.Current) {
+        Write-Host ("Engine report    : {0} ({1:HH:mm:ss})" -f $rep.Summary, $rep.Time)
+        ($rep.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Host "                   $_" }
+    } elseif ($loaded.Count) {
+        Write-Host 'Engine report    : none for this start (older TermWrap builds do not write one)'
+    }
     Write-Host ("UmRdpService     : ServiceDll = {0}" -f $s.UmRdpServiceDll)
     Write-Host ("AudioEnumerator  : {0}" -f $s.AudioEnumerator)
     Write-Host ("termsrv.dll      : {0}, signature {1}" -f $s.TermsrvVersion, $s.TermsrvSigned)
@@ -335,8 +385,9 @@ function Invoke-Clean {
     $umHooked   = -not (Test-SamePath $s.UmRdpServiceDll $Stock.UmRdpService)
     $audioHooked = ($s.AudioEnumerator -and $s.AudioEnumerator -ine $Stock.Audio)
     $loaded = @(Get-LoadedWrappers 'TermService')
+    $hasSource = Test-Path -LiteralPath $EventSourceKey
     $dirty = $termHooked -or $umHooked -or $audioHooked -or $loaded.Count -or $s.Dirs.Count -or $s.Files.Count -or
-             $s.Tasks.Count -or $s.FirewallRules.Count -or ($s.TermsrvSigned -ne 'Valid')
+             $s.Tasks.Count -or $s.FirewallRules.Count -or ($s.TermsrvSigned -ne 'Valid') -or $hasSource
     if (-not $dirty) {
         Write-Ok 'Already stock: nothing to remove.'
         return
@@ -376,6 +427,11 @@ function Invoke-Clean {
     # Skip the restart (and the dropped sessions) when no wrapper is loaded.
     if ($termHooked -or $loaded.Count -or (Get-Service TermService).Status -ne 'Running') { Restart-TermService }
     if ($umHooked) { Restart-UmRdpService }
+
+    if ($hasSource) {
+        Unregister-EventSource
+        Write-Ok "Removed the '$EventSource' event log source"
+    }
 
     foreach ($p in @($s.Dirs) + @($s.Files)) {
         try {
@@ -560,6 +616,7 @@ function Invoke-Install([bool]$UmWrap = $false) {
         Write-Step "Copying files to $InstallDir"
         Copy-EngineFiles $staged $InstallDir $UmWrap
         try {
+            Register-EventSource
             Set-HookValue $TermSvcParams 'ServiceDll' (ConvertTo-RegPath $InstallDll)
             if ($UmWrap) { Set-HookValue $UmRdpParams 'ServiceDll' (ConvertTo-RegPath $UmWrapDll) }
             Restart-TermService
@@ -577,6 +634,15 @@ function Invoke-Install([bool]$UmWrap = $false) {
     }
     if ($ok) {
         Write-Ok "$ProductName is installed and Remote Desktop is up."
+        # What the engine itself says about this termsrv.dll
+        $rep = Get-LastReport
+        if ($rep -and $rep.Current) {
+            if ($rep.Id -eq 1) { Write-Ok "Engine report: $($rep.Summary)" }
+            else {
+                Write-Bad "Engine report: $($rep.Summary)"
+                ($rep.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Bad "  $_" }
+            }
+        }
         if ($UmWrap) { Write-Ok 'UmWrap is installed. USB redirection also needs the group policy settings from the README.' }
     }
     # Not returned: native tools called on the way (reg, sfc) write to the output stream
