@@ -10,11 +10,9 @@ SVCHOSTPUSHSERVICEGLOBALS _SvchostPushServiceGlobals;
 
 extern void patch(HMODULE hMod);
 
-// The event log report (Report.cpp). TermWrapARM64 shares this file but has no report yet.
-#ifndef _M_ARM64
+// The event log report (Report.cpp)
 extern void logPatchReport();
 extern void notePatchException();
-#endif
 
 void SetThreadsState(bool Resume)
 {
@@ -47,9 +45,7 @@ void SetThreadsState(bool Resume)
 void WINAPI ServiceMain(DWORD dwArgc, LPTSTR* lpszArgv)
 {
 	// Report here, not in DllMain: writing to the event log under the loader lock could deadlock
-#ifndef _M_ARM64
 	logPatchReport();
-#endif
 	_ServiceMain(dwArgc, lpszArgv);
 }
 
@@ -60,18 +56,17 @@ void WINAPI SvchostPushServiceGlobals(void* lpGlobalData)
 
 // A fault while searching termsrv.dll must not take TermService (and RDP) down.
 // The search does not write, so after a fault termsrv.dll is simply left unpatched.
-// 64-bit only: the x86 build links msvcrt.dll without the static CRT, so it has no _except_handler4.
+// Not in the default x86 build: it links msvcrt.dll without the static CRT, so it has no
+// _except_handler4. The static build (Static.props) has one and defines TERMWRAP_STATIC_CRT.
 static void safePatch(HMODULE h)
 {
-#ifdef _WIN64
+#if defined(_WIN64) || defined(TERMWRAP_STATIC_CRT)
 	__try {
 		patch(h);
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) {
 		OutputDebugStringA("Exception while patching termsrv.dll, nothing patched\n");
-#ifndef _M_ARM64
 		notePatchException();
-#endif
 	}
 #else
 	patch(h);
