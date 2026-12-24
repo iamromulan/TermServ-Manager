@@ -464,7 +464,9 @@ function Find-Source {
         foreach ($d in @($PSScriptRoot, (Join-Path $PSScriptRoot $arch), $parent, (Join-Path $parent $arch))) {
             $candidates += [pscustomobject]@{ Dir = $d; Zydis = (Join-Path $d 'Zydis.dll') }
         }
-        # Repo build output
+        # Repo build output: the static build first (msbuild /p:StaticZydis=true, no Zydis.dll needed), then the default one
+        $static = Join-Path $parent "$arch\ReleaseStatic"
+        $candidates += [pscustomobject]@{ Dir = $static; Zydis = (Join-Path $static 'Zydis.dll') }
         $candidates += [pscustomobject]@{ Dir = (Join-Path $parent "$arch\Release"); Zydis = (Join-Path $parent 'zydis\msvc\bin\ReleaseX64\Zydis.dll') }
     }
     foreach ($c in $candidates) {
