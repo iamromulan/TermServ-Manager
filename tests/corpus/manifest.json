@@ -1,5 +1,5 @@
 {
-    "about":  "Known termsrv.dll builds and where TermWrap patches them. The binaries are not in git: the test downloads each one from Microsofts symbol server (msdl.microsoft.com), where the key is \u003cTimeDateStamp, 8 hex digits upper case\u003e\u003cSizeOfImage, hex lower case\u003e, and checks its SHA-256. \regions are the changed byte ranges as RVA:length. Every build listed here has all six patches applied.",
+    "about":  "Known termsrv.dll builds and where TermWrap patches them. The binaries are not in git: the test downloads each one from Microsofts symbol server (msdl.microsoft.com), where the key is \u003cTimeDateStamp, 8 hex digits upper case\u003e\u003cSizeOfImage, hex lower case\u003e, and checks its SHA-256. \regions are the changed byte ranges as RVA:length. Every build listed here has all six patches applied, except where notApplied names the ones the engine is known not to find. x86 builds are run as 32-bit code.",
     "builds":  [
                    {
                        "version":  "10.0.19041.5678",
@@ -275,6 +275,49 @@
                                        "0x13C1F4:1",
                                        "0x13C1F8:1",
                                        "0x13C204:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.17763.134",
+                       "arch":  "x86",
+                       "file":  "termsrv.dll",
+                       "key":  "A27F6EFDe7000",
+                       "sha256":  "227BC1664C8A511851675BE80F03C407B2C6DC30FCDA6C3EAF181E04DFF2235E",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x3D97F:6",
+                                       "0x4BD09:4",
+                                       "0x4BD0E:7",
+                                       "0xAF8E4:1",
+                                       "0xB4186:5",
+                                       "0xB418D:6"
+                                   ],
+                       "notApplied":  [
+                                          "NonRDP",
+                                          "SLPolicy"
+                                      ]
+                   },
+                   {
+                       "version":  "10.0.19041.1005",
+                       "arch":  "x86",
+                       "file":  "termsrv.dll",
+                       "key":  "A498F09Eea000",
+                       "sha256":  "93FA1D5C8C97198413CB0196BA4CCD44DC46111569EF617B65B1C5FF01901754",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x3D7D9:4",
+                                       "0x3D7DE:7",
+                                       "0x48A1F:6",
+                                       "0x55268:5",
+                                       "0xB46B9:1",
+                                       "0xB9489:5",
+                                       "0xB9490:6",
+                                       "0xCF920:1",
+                                       "0xCF924:1",
+                                       "0xCF930:1",
+                                       "0xCF938:1",
+                                       "0xCF93C:1",
+                                       "0xCF944:1"
                                    ]
                    }
                ]

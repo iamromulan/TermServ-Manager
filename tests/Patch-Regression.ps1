@@ -55,6 +55,33 @@ foreach ($w in 'TermWrap', 'UmWrap', 'EndpWrap') {
     Pass "patchdiff_$w.exe"
 }
 
+# The same tool as 32-bit code, for the 32-bit termsrv.dll builds in the corpus. A 64-bit Windows
+# runs it; it needs the Win32 build of Zydis.
+$out86 = Join-Path $Repo 'Release\PatchCheck'
+$exe86 = Join-Path $out86 'patchdiff_TermWrap.exe'
+$zydis86 = Join-Path $Repo 'zydis\msvc\bin\ReleaseX86'
+$has86 = $false
+if (Test-Path (Join-Path $zydis86 'Zydis.lib')) {
+    New-Item -ItemType Directory -Force -Path $out86 | Out-Null
+    Copy-Item (Join-Path $zydis86 'Zydis.dll') $out86 -Force
+    $vsw = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    $vsPath = & $vsw -latest -products * -property installationPath
+    $dev = Join-Path $vsPath 'Common7\Tools\VsDevCmd.bat'
+    # A fresh cmd with only the system PATH, so the x64 environment above does not leak in
+    $line = "set PATH=%SystemRoot%\System32;%SystemRoot%&& `"$dev`" -arch=x86 -host_arch=amd64 >nul 2>nul && cl.exe /nologo /O2 /MD /EHsc /std:c++17 /DNDEBUG /DHAS_REPORT `"/I$Repo\zydis\include`" `"/I$Repo\zydis\dependencies\zycore\include`" `"/I$Repo\zydis\msvc`" `"$Repo\tools\PatchCheck\patchdiff.cpp`" `"$Repo\TermWrap\Patch.cpp`" `"/Fo$out86/`" `"/Fe$exe86`" /link `"$zydis86\Zydis.lib`" advapi32.lib"
+    $envBackup = @{}; Get-ChildItem env: | Where-Object { $_.Name -match '^(VSCMD|VSINSTALLDIR|VCINSTALLDIR|VCToolsInstallDir|INCLUDE|LIB|LIBPATH|DevEnvDir|__VSCMD)' } | ForEach-Object { $envBackup[$_.Name] = $_.Value; Remove-Item "env:$($_.Name)" }
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $log = cmd /c $line 2>&1
+    $code86 = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    foreach ($k in $envBackup.Keys) { Set-Item "env:$k" $envBackup[$k] }
+    if ($code86 -ne 0 -or -not (Test-Path $exe86)) { $log | Write-Host; throw 'The 32-bit patchdiff did not build.' }
+    Pass 'patchdiff_TermWrap.exe (x86)'
+    $has86 = $true
+} else {
+    Write-Host '  skip the 32-bit patchdiff: Zydis for Win32 is not built (zydis\msvc\bin\ReleaseX86)'
+}
+
 if ($BuildOnly) { exit 0 }
 
 # ---- 0. generated cases for the register-independent patches
@@ -68,9 +95,9 @@ $mtCode = $LASTEXITCODE
 $ErrorActionPreference = $prev
 if ($mtCode -eq 0) { Pass ($mtOut | Select-Object -Last 1) } else { $mtOut | ForEach-Object { Write-Host "       $_" }; Fail "generated cases: exit code $mtCode" }
 
-function Invoke-PatchDiff([string]$Wrapper, [string]$Dll) {
+function Invoke-PatchDiff([string]$Wrapper, [string]$Dll, [string]$Arch = 'x64') {
     # Returns the exit code and the changed regions as "0xRVA:length"
-    $exe = Join-Path $out "patchdiff_$Wrapper.exe"
+    $exe = if ($Arch -eq 'x86') { $exe86 } else { Join-Path $out "patchdiff_$Wrapper.exe" }
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     $lines = @(& $exe $Dll 2>&1 | ForEach-Object { "$_" })
     $code = $LASTEXITCODE
@@ -98,10 +125,16 @@ foreach ($b in $manifest.builds) {
     }
     $sha = (Get-FileHash $path -Algorithm SHA256).Hash
     if ($sha -ne $b.sha256) { Remove-Item $path -Force; Fail "$name has the wrong SHA-256 ($sha); the cached file was removed"; continue }
-    $r = Invoke-PatchDiff $b.wrapper $path
+    if ($b.arch -eq 'x86' -and -not $has86) { Write-Host "  skip $name (no 32-bit patchdiff)"; continue }
+    $r = Invoke-PatchDiff $b.wrapper $path $b.arch
     $expected = @($b.regions)
+    # Builds the engine handles only in part list the patches that are known to be missing
+    $knownMissing = @(if ($b.PSObject.Properties['notApplied']) { $b.notApplied })
+    $missing = @($r.NotApplied | ForEach-Object { ($_ -split ' ')[0] })
     if ($r.ExitCode -ne 0) { Fail "$name patchdiff exited with $($r.ExitCode)"; continue }
-    if (($r.Regions -join ' ') -eq ($expected -join ' ') -and $r.Reported -eq 6 -and -not $r.NotApplied.Count) {
+    if (($r.Regions -join ' ') -eq ($expected -join ' ') -and $r.Reported -eq 6 -and $knownMissing.Count -and (($missing | Sort-Object) -join ' ') -eq (($knownMissing | Sort-Object) -join ' ')) {
+        Pass "$name $($r.Regions.Count) regions as expected; known to be missing: $($knownMissing -join ', ')"
+    } elseif (($r.Regions -join ' ') -eq ($expected -join ' ') -and $r.Reported -eq 6 -and -not $r.NotApplied.Count) {
         Pass "$name $($r.Regions.Count) regions as expected, all 6 patches reported applied"
     } elseif (($r.Regions -join ' ') -eq ($expected -join ' ')) {
         Fail "$name regions are right, but the report says: $($r.Reported) patches reported; not applied: $($r.NotApplied -join '; ')"

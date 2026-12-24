@@ -24,9 +24,12 @@ $exe = Join-Path $out 'patchdiff_TermWrapARM64.exe'
 $src = (Join-Path $Repo 'tools\PatchCheck\patchdiff.cpp'), (Join-Path $Repo 'TermWrapARM64\PatchARM64.cpp')
 $built = $false
 foreach ($hostArch in 'arm64', 'amd64') {
-    $cmd = "`"$devcmd`" -arch=arm64 -host_arch=$hostArch >nul 2>nul && cl.exe /nologo /O2 /MD /EHsc /std:c++17 /DNDEBUG /DHAS_REPORT `"$($src[0])`" `"$($src[1])`" `"/Fo$out\\`" `"/Fe$exe`" /link advapi32.lib"
+    $cmd = "`"$devcmd`" -arch=arm64 -host_arch=$hostArch >nul 2>nul && cl.exe /nologo /O2 /MD /EHsc /std:c++17 /DNDEBUG /DHAS_REPORT `"$($src[0])`" `"$($src[1])`" `"/Fo$out/`" `"/Fe$exe`" /link advapi32.lib"
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     $log = cmd /c $cmd 2>&1
-    if ($LASTEXITCODE -eq 0 -and (Test-Path $exe)) { $built = $true; "Built patchdiff for ARM64 (host tools: $hostArch)"; break }
+    $buildCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($buildCode -eq 0 -and (Test-Path $exe)) { $built = $true; "Built patchdiff for ARM64 (host tools: $hostArch)"; break }
     "Build with host tools $hostArch failed:"; $log | ForEach-Object { "    $_" }
 }
 if (-not $built) { throw 'patchdiff for ARM64 did not build.' }

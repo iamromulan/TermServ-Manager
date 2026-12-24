@@ -193,7 +193,7 @@ static void propertyCase(int r, bool andImm)
 	mem[n++] = 0xC3;
 	memcpy(before, mem, 512);
 
-	bool expect = r < 8;      // registers r8d..r15d are not covered (their instructions are longer)
+	bool expect = true;       // every 32-bit register, r8d..r15d included
 	resetPlan();
 	PropertyDevicePatch(&dec, 0, (size_t)mem);
 	applyPlan();

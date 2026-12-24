@@ -98,7 +98,10 @@ jobs:
 
       - name: Build TermWrap for ARM64
         shell: cmd
-        run: msbuild TermWrapARM64\TermWrapARM64.vcxproj /m /nologo /v:m /p:Configuration=Release /p:Platform=ARM64 /p:SolutionDir=%CD%\
+        run: |
+          rem version.h is normally written by the x64 TermWrap project, which is not built here
+          powershell -NoProfile -ExecutionPolicy Bypass -File TermWrap\gen_version.ps1 -OutPath TermWrap\version.h || exit /b 1
+          msbuild TermWrapARM64\TermWrapARM64.vcxproj /m /nologo /v:m /p:Configuration=Release /p:Platform=ARM64 /p:SolutionDir=%CD%\
 
       - name: Run the ARM64 search on this machine's termsrv.dll
         shell: powershell
