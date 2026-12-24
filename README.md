@@ -16,9 +16,27 @@ My rewrite of [rdpwrap](https://github.com/stascorp/rdpwrap)
 
 ## Usage
 
-### Install
+### Install with the setup script
 
-First, ensure [Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) is installed
+Put `TermWrap-Setup.cmd` and `TermWrap-Setup.ps1` (from the `setup` folder) in the same folder as the dlls for your architecture, then double-click `TermWrap-Setup.cmd`. It asks for administrator rights and shows a menu:
+
+```
+1) Status
+2) Install / repair
+3) Settings
+4) Uninstall
+5) Exit
+```
+
+Install first removes any earlier RDP Wrapper or TermWrap install (with a backup under `%ProgramData%\TermWrap\backups`), copies the dlls to "%ProgramFiles%\RDP Wrapper\" and restarts the Remote Desktop service, so no reboot is needed. If Remote Desktop does not come back, it puts the stock Windows service back by itself. On server and home editions it offers to install UmWrap too.
+
+Restarting the Remote Desktop service disconnects every Remote Desktop session (programs keep running), so run it from the console if you can.
+
+The script supports 64-bit Windows only and does not install EndpWrap. For scripts, `-Action Status`, `-Action Install` and `-Action Uninstall` run without questions.
+
+### Install manually
+
+First, ensure [Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) is installed (not needed for a static build, see below)
 
 Copy the dlls for your architecture to "%ProgramFiles%\RDP Wrapper\" and merge "Install_termwrap_umwrap.reg" or "Install_termwrap_only.reg", then reboot system
 
@@ -26,7 +44,17 @@ UmWrap is only needed on server and home editions, Professional/Enterprise editi
 
 ### Uninstall
 
-Merge "Revert_to_default.reg" and reboot system, then delete files in "%ProgramFiles%\RDP Wrapper\"
+With the setup script: choose Uninstall. It goes back to stock Windows and leaves Remote Desktop turned on.
+
+Manually: merge "Revert_to_default.reg" and reboot system, then delete files in "%ProgramFiles%\RDP Wrapper\"
+
+### Build without Zydis.dll
+
+```
+msbuild TermWrap.sln /p:Configuration=Release /p:Platform=x64 /p:StaticZydis=true
+```
+
+This links Zydis and the C runtime into the dlls (output in `x64\ReleaseStatic\`), so neither `Zydis.dll` nor the Visual C++ Redistributable is needed. Build the static Zydis library first; the commands are at the top of `Static.props`. The default Release build is not changed.
 
 ### Enable USB redirection
 
