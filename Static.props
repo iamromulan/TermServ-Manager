@@ -8,7 +8,8 @@
   Visual C++ Redistributable to install. Output goes to <Platform>\ReleaseStatic\.
   The default Release build is not changed by this file.
 
-  Build the static Zydis library first. Give it its own output folder, because "Release MT" and
+  Do the normal Release build first (the test projects in the solution still link the Zydis.dll import
+  library). Then build the static Zydis library. Give it its own output folder, because "Release MT" and
   "Release MD DLL" both write Zydis.lib to the same place:
 
     msbuild zydis\msvc\zydis\Zydis.vcxproj /p:Configuration="Release MT" /p:Platform=x64 /p:OutDir=..\bin\ReleaseX64MT\

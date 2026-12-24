@@ -54,7 +54,7 @@ Manually: merge "Revert_to_default.reg" and reboot system, then delete files in 
 msbuild TermWrap.sln /p:Configuration=Release /p:Platform=x64 /p:StaticZydis=true
 ```
 
-This links Zydis and the C runtime into the dlls (output in `x64\ReleaseStatic\`), so neither `Zydis.dll` nor the Visual C++ Redistributable is needed. Build the static Zydis library first; the commands are at the top of `Static.props`. The default Release build is not changed.
+This links Zydis and the C runtime into the dlls (output in `x64\ReleaseStatic\`), so neither `Zydis.dll` nor the Visual C++ Redistributable is needed. Do the normal build first, then build the static Zydis library; the commands are at the top of `Static.props`. The default Release build is not changed.
 
 ### Enable USB redirection
 
