@@ -18,10 +18,25 @@
 | Report which patches were found and which were skipped | 🔲 Planned |
 | Windows service: health checks, repair of the `ServiceDll` setting, Event Log | 🔲 Planned |
 | One GUI with a tray icon: status, sessions, settings, logs, install and uninstall | 🔲 Planned |
+| Compatibility status for released and Insider Windows builds, checked on a schedule | ✅ Running (see [Compatibility](#compatibility)) |
 | Pre-reboot check: test a `termsrv.dll` that Windows Update has staged before it goes live | 🔲 Planned |
 | CI: every push builds x64 and Win32 (default and static), runs the setup tests and a patch regression test against known `termsrv.dll` builds downloaded from Microsoft | ✅ Running (`.github/workflows/build.yml`) |
 | GitHub releases | 🔲 Planned |
 | Installer and self-update from this repo's releases | 🔲 Planned |
+
+## Compatibility
+
+[![Compatibility check](https://github.com/iamromulan/TermServ-Manager/actions/workflows/compatibility.yml/badge.svg)](https://github.com/iamromulan/TermServ-Manager/actions/workflows/compatibility.yml)
+[![Build and test](https://github.com/iamromulan/TermServ-Manager/actions/workflows/build.yml/badge.svg)](https://github.com/iamromulan/TermServ-Manager/actions/workflows/build.yml)
+
+<!-- compatibility:start -->
+| Channel | Status |
+|---|---|
+| Released Windows 10 and 11 | ✅ 8 of 8 checked builds: all patches found |
+| Insider Preview | ✅ 3 of 3 checked builds: all patches found. 5 more could not be checked |
+
+Details per build: [COMPATIBILITY.md](COMPATIBILITY.md). This table is updated by a scheduled check; "found" means the patch search succeeded on that build's `termsrv.dll`, not that it was tested live.
+<!-- compatibility:end -->
 
 ## Goals
 
@@ -84,6 +99,7 @@ Good to know:
 | `setup/` | The setup menu: `TermServ-Setup.cmd` and `.ps1` (TermServ Manager's names), on top of `TermWrap-Setup.ps1` (the script shared with upstream TermWrap). |
 | `tests/` | `Setup-Tests.ps1` (setup script, with the registry and service calls mocked) and `Patch-Regression.ps1` (patched bytes against the known builds listed in `tests/corpus`). Both are safe to run anywhere. |
 | `Static.props` | Settings for the optional static build. |
+| `tools/Compatibility/` | The scheduled compatibility check that writes `COMPATIBILITY.md` and the table above. |
 | `tools/PatchCheck/` | `patchdiff`: shows exactly which bytes a wrapper changes in a DLL, without touching the running system. |
 
 ## Building

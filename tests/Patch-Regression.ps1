@@ -15,7 +15,8 @@
 #>
 param(
     [string]$Repo = (Split-Path $PSScriptRoot -Parent),
-    [string]$CacheDir = (Join-Path $env:TEMP 'termserv-corpus')
+    [string]$CacheDir = (Join-Path $env:TEMP 'termserv-corpus'),
+    [switch]$BuildOnly   # only build patchdiff (used by tools\Compatibility)
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
@@ -49,6 +50,8 @@ foreach ($w in 'TermWrap', 'UmWrap', 'EndpWrap') {
     if ($LASTEXITCODE -ne 0) { $log | Write-Host; throw "patchdiff for $w did not build." }
     Pass "patchdiff_$w.exe"
 }
+
+if ($BuildOnly) { exit 0 }
 
 function Invoke-PatchDiff([string]$Wrapper, [string]$Dll) {
     # Returns the exit code and the changed regions as "0xRVA:length"
