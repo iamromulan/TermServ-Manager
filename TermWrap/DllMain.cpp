@@ -48,16 +48,21 @@ void WINAPI SvchostPushServiceGlobals(void* lpGlobalData)
 	_SvchostPushServiceGlobals(lpGlobalData);
 }
 
-// Never let a patch-search fault take TermService down: on any exception, log it and let
-// termsrv.dll run unpatched (stock single-session) instead of crashing the service.
+// A fault while searching termsrv.dll must not take TermService (and RDP) down:
+// log it and carry on with whatever was patched before the fault.
+// 64-bit only: the x86 build links msvcrt.dll without the static CRT, so it has no _except_handler4.
 static void safePatch(HMODULE h)
 {
+#ifdef _WIN64
 	__try {
 		patch(h);
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) {
-		OutputDebugStringA("TermWrap: exception while patching termsrv.dll, continuing without the remaining patches\n");
+		OutputDebugStringA("Exception while patching termsrv.dll, remaining patches skipped\n");
 	}
+#else
+	patch(h);
+#endif
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
