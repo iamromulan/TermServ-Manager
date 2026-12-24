@@ -14,11 +14,16 @@ Does the engine find its patches in current Windows builds? A scheduled job chec
 <!-- compatibility:start -->
 | Channel | Status |
 |---|---|
-| Released Windows 10 and 11 | ✅ 8 of 8 checked builds: all patches found |
+| Released Windows 10 and 11 | ✅ 10 of 10 checked builds: all patches found |
 | Insider Preview | ✅ 3 of 3 checked builds: all patches found. 5 more could not be checked |
 
 Details per build: [COMPATIBILITY.md](COMPATIBILITY.md). This table is updated by a scheduled check; "found" means the patch search succeeded on that build's `termsrv.dll`, not that it was tested live.
 <!-- compatibility:end -->
+
+The table above is for 64-bit (x64) Windows, which is what the setup menu installs on. The engine is also built and tested for two other architectures:
+
+- **32-bit Windows 10**: the engine is run as 32-bit code against real 32-bit `termsrv.dll` files on every push. All patches are found on the 2004 to 22H2 family (tested: 10.0.19041.1005). On 1809 (tested: 10.0.17763.134) four of the six are found; the report names the two that are not. The setup menu does not support 32-bit Windows.
+- **ARM64 (experimental)**: built and run on a Windows 11 ARM machine on every push. Four of the six patches exist for ARM64 (not NonRDP and PropertyDevice) and all four are found on 10.0.26100.10248.
 
 ## Install
 

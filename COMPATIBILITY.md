@@ -18,6 +18,8 @@ The newest `termsrv.dll` known for each version.
 | Windows 11 22H2 | 10.0.22621.6060 | ✅ all patches found |  |
 | Windows 11 21H2 | 10.0.22000.3260 | ✅ all patches found |  |
 | Windows 10 22H2 | 10.0.19041.5678 | ✅ all patches found |  |
+| Windows 10 21H2 (LTSC 2021) | 10.0.19041.7940 | ✅ all patches found |  |
+| Windows 10 1809 (LTSC 2019) | 10.0.17763.9623 | ✅ all patches found |  |
 
 ## Insider Preview
 

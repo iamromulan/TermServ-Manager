@@ -89,6 +89,28 @@
                        "Sha256":  "760222497062272F983306246947EA21B33399664BA2A4A2EB3B45258C1F4F0B"
                    },
                    {
+                       "Channel":  "Released",
+                       "Label":  "Windows 10 21H2 (LTSC 2021)",
+                       "Version":  "10.0.19041.7940",
+                       "Status":  "ok",
+                       "Regions":  13,
+                       "Notes":  "",
+                       "Detail":  "released",
+                       "Key":  "239B0CCF13d000",
+                       "Sha256":  "A2466AA5C35FEF32A9D918FA906049C12C6854C4FEA432874FACD54090962E52"
+                   },
+                   {
+                       "Channel":  "Released",
+                       "Label":  "Windows 10 1809 (LTSC 2019)",
+                       "Version":  "10.0.17763.9623",
+                       "Status":  "ok",
+                       "Regions":  13,
+                       "Notes":  "",
+                       "Detail":  "released",
+                       "Key":  "6D2A5829132000",
+                       "Sha256":  "80AECD0052529FA385B354A0E95406C7A95989E925CA1BA33AA5F5D3507CB01C"
+                   },
+                   {
                        "Channel":  "Insider",
                        "Label":  "Insider 29728.1002",
                        "Version":  "10.0.29728.1002",

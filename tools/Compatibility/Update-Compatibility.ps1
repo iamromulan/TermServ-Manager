@@ -76,6 +76,8 @@ foreach ($e in (Get-Index "https://winbindex.m417z.com/data/by_filename_compress
     foreach ($w in $e.Value.windowsVersions.PSObject.Properties.Name) {
         if ($w -match '^11-(.+)$') { Add-Released "Windows 11 $($Matches[1])" $k 'released' }
         elseif ($w -eq '22H2')     { Add-Released 'Windows 10 22H2' $k 'released' }
+        elseif ($w -eq '21H2')     { Add-Released 'Windows 10 21H2 (LTSC 2021)' $k 'released' }
+        elseif ($w -eq '1809')     { Add-Released 'Windows 10 1809 (LTSC 2019)' $k 'released' }
     }
 }
 
