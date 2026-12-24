@@ -19,7 +19,8 @@
 | Windows service: health checks, repair of the `ServiceDll` setting, Event Log | 🔲 Planned |
 | One GUI with a tray icon: status, sessions, settings, logs, install and uninstall | 🔲 Planned |
 | Pre-reboot check: test a `termsrv.dll` that Windows Update has staged before it goes live | 🔲 Planned |
-| CI builds and GitHub releases | 🔲 Planned |
+| CI: every push builds x64 and Win32 (default and static), runs the setup tests and a patch regression test against known `termsrv.dll` builds downloaded from Microsoft | ✅ Running (`.github/workflows/build.yml`) |
+| GitHub releases | 🔲 Planned |
 | Installer and self-update from this repo's releases | 🔲 Planned |
 
 ## Goals
@@ -81,8 +82,9 @@ Good to know:
 | `TermWrapTest/`, `UmWrapTest/` | Test harnesses. |
 | `zydis/` | [Zydis](https://github.com/zyantific/zydis) disassembler (git submodule). |
 | `setup/` | The setup menu: `TermServ-Setup.cmd` and `.ps1` (TermServ Manager's names), on top of `TermWrap-Setup.ps1` (the script shared with upstream TermWrap). |
-| `tests/` | Tests for the setup script. They mock the registry and service calls, so they are safe to run anywhere. |
+| `tests/` | `Setup-Tests.ps1` (setup script, with the registry and service calls mocked) and `Patch-Regression.ps1` (patched bytes against the known builds listed in `tests/corpus`). Both are safe to run anywhere. |
 | `Static.props` | Settings for the optional static build. |
+| `tools/PatchCheck/` | `patchdiff`: shows exactly which bytes a wrapper changes in a DLL, without touching the running system. |
 
 ## Building
 
