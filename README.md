@@ -6,7 +6,7 @@
 
 ## Project status
 
-**Early.** Today the code is [TermWrap v0.7](https://github.com/llccd/TermWrap/releases/tag/v0.7) (upstream `master` at `34029fc`), imported with its full history, plus the first TermServ Manager changes: safer patching and a setup script. TermServ Manager has no release of its own yet. Until it does, use [TermWrap's releases](https://github.com/llccd/TermWrap/releases) and the install steps in its README.
+**Early.** Today the code is [TermWrap v0.7](https://github.com/llccd/TermWrap/releases/tag/v0.7) (upstream `master` at `34029fc`), imported with its full history, plus the first TermServ Manager changes: safer patching and a setup script. TermServ Manager has no release of its own yet, so for now you build it yourself and install it with the setup menu: see [Install](#install).
 
 | Area | Status |
 |---|---|
@@ -28,6 +28,48 @@
 - **One app.** A Windows service that keeps multi-session working, plus a single GUI and tray icon to install it, watch it and configure it.
 - **Fails loudly.** If a Windows update changes `termsrv.dll` in a way the engine can't handle, say so clearly, ideally before the reboot.
 
+## Install
+
+There are no downloads yet. Build the DLLs first ([Building](#building)), then:
+
+1. Sign in at the computer itself if you can (the console, not a Remote Desktop session).
+2. Double-click `setup\TermServ-Setup.cmd`. It asks for administrator rights and shows a menu:
+
+   ```
+   1) Status
+   2) Install / repair
+   3) Settings
+   4) Uninstall
+   5) Exit
+   ```
+
+3. Choose **2**. It asks you to type `YES`, because the Remote Desktop service restarts and every Remote Desktop session is disconnected for about half a minute. Programs in those sessions keep running.
+
+What Install does:
+
+- Removes any earlier RDP Wrapper, TermWrap or TermServ Manager install first, with a backup in `%ProgramData%\TermServ Manager\backups`.
+- Copies the DLLs to `%ProgramFiles%\TermServ Manager` and points the Remote Desktop service at them. No reboot.
+- Checks that the engine is loaded and that Remote Desktop is listening. If not, it puts the stock Windows service back by itself, so a failed install leaves normal single-session Remote Desktop, not a dead one.
+
+**Uninstall** (option 4) goes back to stock Windows. It never turns Remote Desktop off.
+
+**Settings** (option 3) switches Remote Desktop, one session per user, Network Level Authentication and device redirection on or off. Settings controlled by Group Policy are shown as locked.
+
+From a script, the same actions run without questions:
+
+```
+powershell -ExecutionPolicy Bypass -File setup\TermServ-Setup.ps1 -Action Status
+powershell -ExecutionPolicy Bypass -File setup\TermServ-Setup.ps1 -Action Install
+powershell -ExecutionPolicy Bypass -File setup\TermServ-Setup.ps1 -Action Uninstall
+```
+
+Good to know:
+
+- 64-bit Windows 10 and 11 only (x64; ARM64 is experimental).
+- After a Windows update, run option 1 and check that the engine is still loaded and Remote Desktop is listening.
+- Antivirus products sometimes flag Remote Desktop wrappers. If one removes `TermWrap.dll`, the Remote Desktop service cannot start: sign in at the console and run Uninstall to get stock Remote Desktop back.
+- Using more than one session at a time on Windows 10 or 11 is outside Microsoft's licence terms. That is your decision to make.
+
 ## What's in the repo
 
 | Path | What it is |
@@ -38,6 +80,9 @@
 | `EndpWrap/` | Wrapper for `rdpendp.dll` that turns on audio recording redirection on Home and Server editions. |
 | `TermWrapTest/`, `UmWrapTest/` | Test harnesses. |
 | `zydis/` | [Zydis](https://github.com/zyantific/zydis) disassembler (git submodule). |
+| `setup/` | The setup menu: `TermServ-Setup.cmd` and `.ps1` (TermServ Manager's names), on top of `TermWrap-Setup.ps1` (the script shared with upstream TermWrap). |
+| `tests/` | Tests for the setup script. They mock the registry and service calls, so they are safe to run anywhere. |
+| `Static.props` | Settings for the optional static build. |
 
 ## Building
 
@@ -47,8 +92,23 @@ Requires Visual Studio 2022 (toolset v143) with the *Desktop development with C+
 git clone --recursive https://github.com/iamromulan/TermServ-Manager.git
 ```
 
-1. Build Zydis first: open `zydis\msvc\Zydis.sln` and build the **Release MD DLL** configuration for each architecture you need.
-2. Open `TermWrap.sln` and build **Release** for x64 (and Win32 or ARM64 if needed).
+From an *x64 Native Tools Command Prompt for VS 2022*, in the repo folder:
+
+```
+msbuild zydis\msvc\Zydis.sln /p:Configuration="Release MD DLL" /p:Platform=X64
+msbuild TermWrap.sln /p:Configuration=Release /p:Platform=x64
+```
+
+That is upstream TermWrap's normal build: `x64\Release\TermWrap.dll`, which needs `Zydis.dll` (from `zydis\msvc\bin\ReleaseX64`) and the Visual C++ Redistributable.
+
+**Recommended: the static build.** Run these two as well. The result in `x64\ReleaseStatic\` has Zydis and the C runtime built in, so it is one DLL with nothing else to install:
+
+```
+msbuild zydis\msvc\zydis\Zydis.vcxproj /p:Configuration="Release MT" /p:Platform=x64 /p:OutDir=..\bin\ReleaseX64MT\
+msbuild TermWrap.sln /p:Configuration=Release /p:Platform=x64 /p:StaticZydis=true
+```
+
+The setup menu uses the static build when it exists, and the normal one otherwise. You can also do both builds from Visual Studio: **Release MD DLL** in `zydis\msvc\Zydis.sln`, then **Release** in `TermWrap.sln`.
 
 ## Credits
 
