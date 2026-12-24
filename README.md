@@ -23,7 +23,7 @@ Details per build: [COMPATIBILITY.md](COMPATIBILITY.md). This table is updated b
 The table above is for 64-bit (x64) Windows, which is what the setup menu installs on. The engine is also built and tested for two other architectures:
 
 - **32-bit Windows 10**: the engine is run as 32-bit code against real 32-bit `termsrv.dll` files on every push. All six patches are found on both builds tested: 10.0.19041.1005 (the 2004 to 22H2 family) and 10.0.17763.134 (1809, which LTSC 2019 uses). Neither has been run on a live 32-bit system. The setup menu does not support 32-bit Windows.
-- **ARM64 (experimental)**: built and run on a Windows 11 ARM machine on every push. Four of the six patches exist for ARM64 (not NonRDP and PropertyDevice) and all four are found on 10.0.26100.10248.
+- **ARM64**: built and run on a Windows 11 ARM machine on every push. All six patches are found on the two builds tested (10.0.26100.10248 and 10.0.26100.9549). The DLL has not been installed on a live ARM64 system.
 
 ## Install
 

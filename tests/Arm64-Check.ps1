@@ -42,14 +42,26 @@ function Invoke-PatchDiff([string]$Dll) {
     [pscustomobject]@{ ExitCode = $code; Lines = $lines; Regions = @($lines | Where-Object { $_ -match 'RVA 0x' }).Count }
 }
 
-$termsrv = Join-Path $env:SystemRoot 'System32\termsrv.dll'
-$ver = (Get-Item $termsrv).VersionInfo.FileVersionRaw
-"`ntermsrv.dll $ver (this machine)"
-$r = Invoke-PatchDiff $termsrv
-$r.Lines | ForEach-Object { "    $_" }
-if ($r.ExitCode -ne 0) { $failed++; "  FAIL patchdiff exited with $($r.ExitCode)" }
-elseif ($r.Regions -eq 0) { "::warning::The ARM64 search patched nothing in termsrv.dll $ver" }
-else { "  ok   $($r.Regions) regions" }
+# This machine's own file, and one more ARM64 build from Microsoft's symbol server
+$targets = @(@{ Name = 'this machine'; Path = (Join-Path $env:SystemRoot 'System32\termsrv.dll') })
+$extra = Join-Path $env:TEMP 'termserv-corpus\33857D0B24a000\termsrv.dll'
+if (-not (Test-Path $extra)) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $extra) | Out-Null
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    try { Invoke-WebRequest -Uri 'https://msdl.microsoft.com/download/symbols/termsrv.dll/33857D0B24a000/termsrv.dll' -OutFile $extra -UseBasicParsing -TimeoutSec 180 } catch { "  could not download the extra build: $($_.Exception.Message)" }
+}
+if (Test-Path $extra) { $targets += @{ Name = 'from Microsoft'; Path = $extra } }
+
+foreach ($t in $targets) {
+    $ver = (Get-Item $t.Path).VersionInfo.FileVersionRaw
+    "`ntermsrv.dll $ver ($($t.Name))"
+    $r = Invoke-PatchDiff $t.Path
+    $r.Lines | ForEach-Object { "    $_" }
+    $notApplied = @($r.Lines | Where-Object { $_ -match 'report:' -and $_ -notmatch 'report:\s+\S+\s+applied' })
+    if ($r.ExitCode -ne 0) { $failed++; "  FAIL patchdiff exited with $($r.ExitCode)" }
+    elseif ($notApplied.Count) { $failed++; "  FAIL $($notApplied.Count) of the six patches not applied" }
+    else { "  ok   $($r.Regions) regions, all six patches applied" }
+}
 
 "`nmstscax.dll (a DLL without the strings: must be left untouched, without a crash)"
 $r = Invoke-PatchDiff (Join-Path $env:SystemRoot 'System32\mstscax.dll')
