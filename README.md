@@ -12,8 +12,8 @@
 |---|---|
 | Engine: runtime patch search in `termsrv.dll` (TermWrap) | ✅ Imported from upstream |
 | UmWrap (camera/USB redirection) and EndpWrap (audio recording redirection) | ✅ Imported from upstream |
-| Graceful failure: a missing pattern or a fault while patching leaves TermService running stock instead of crashing it | ✅ First fixes in (`Patch.cpp` guards, guarded `patch()` call) |
-| Setup script `setup/TermServ-Setup.ps1` (Status / Clean / Install / Uninstall). Every install cleans any RDP Wrapper-style install back to stock first, and never turns RDP off | ✅ Working (tested on Windows 11 24H2-based build 26100.10248) |
+| Graceful failure: a missing pattern or a fault while patching leaves TermService running stock instead of crashing it | ✅ In, for TermWrap, UmWrap and EndpWrap (kept on the `core-only` branch, which is upstream `master` plus only these core fixes) |
+| Setup menu: double-click `setup/TermServ-Setup.cmd` (Status / Install or repair / Settings / Uninstall). Every install starts from stock, a failed install goes back to stock by itself, and it never turns RDP off. The script itself, `setup/TermWrap-Setup.ps1`, is written so upstream TermWrap can use it too | ✅ Working (tested on Windows 11 24H2-based build 26100.10248) |
 | Zydis linked statically, so no Visual C++ Redistributable is needed | 🔲 Planned |
 | Report which patches were found and which were skipped | 🔲 Planned |
 | Windows service: health checks, repair of the `ServiceDll` setting, Event Log | 🔲 Planned |
