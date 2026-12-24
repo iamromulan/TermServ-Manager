@@ -48,6 +48,23 @@ void WINAPI SvchostPushServiceGlobals(void* lpGlobalData)
 	_SvchostPushServiceGlobals(lpGlobalData);
 }
 
+// A fault while searching termsrv.dll must not take TermService (and RDP) down:
+// log it and carry on with whatever was patched before the fault.
+// 64-bit only: the x86 build links msvcrt.dll without the static CRT, so it has no _except_handler4.
+static void safePatch(HMODULE h)
+{
+#ifdef _WIN64
+	__try {
+		patch(h);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		OutputDebugStringA("Exception while patching termsrv.dll, remaining patches skipped\n");
+	}
+#else
+	patch(h);
+#endif
+}
+
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
 {
 	if (fdwReason == DLL_PROCESS_ATTACH) {
@@ -58,7 +75,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
 		_SvchostPushServiceGlobals = (SVCHOSTPUSHSERVICEGLOBALS)GetProcAddress(hMod, "SvchostPushServiceGlobals");
 
 		SetThreadsState(false);
-		patch(hMod);
+		safePatch(hMod);
 		SetThreadsState(true);
 	}
 	else if (fdwReason == DLL_PROCESS_DETACH)
