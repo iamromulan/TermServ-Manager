@@ -26,7 +26,7 @@ void patch(HMODULE hMod)
 
 	while (length >= 5)
 		if (!memcmp((void*)IP, "\x8B\xFF\x55\x8B\xEC", 5)) {
-			min_heap_push(&jmpAddr, IP);
+			if (!min_heap_push(&jmpAddr, IP)) goto fin;
 
 			while (jmpAddr.size) {
 				auto addr = jmpAddr.data[0];
@@ -65,10 +65,11 @@ void patch(HMODULE hMod)
 						operands[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
 						operands[1].reg.value == ZYDIS_REGISTER_EIP) {
 						size_t offset = j + (size_t)operands[0].imm.value.u;
-						if ((offset < addr || offset > j) && !range_in_range(visited, offset)) min_heap_push(&jmpAddr, offset);
+						if ((offset < addr || offset > j) && !range_in_range(visited, offset) &&
+							!min_heap_push(&jmpAddr, offset)) goto fin;
 					}
 					if (instruction.mnemonic == ZYDIS_MNEMONIC_RET || instruction.mnemonic == ZYDIS_MNEMONIC_JMP) {
-						range_add(visited, addr, j);
+						if (!range_add(visited, addr, j)) goto fin;
 						break;
 					}
 				}
@@ -82,6 +83,7 @@ void patch(HMODULE hMod)
 			IP++;
 			length--;
 		}
+fin:
 	min_heap_free(&jmpAddr);
 	range_clear(visited);
 #else

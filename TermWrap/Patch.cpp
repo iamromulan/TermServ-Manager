@@ -576,7 +576,7 @@ void patch(HMODULE hMod)
 
 	while (length >= 5)
 		if (!memcmp((void*)IP, "\x8B\xFF\x55\x8B\xEC", 5)) {
-			min_heap_push(&jmpAddr, IP);
+			if (!min_heap_push(&jmpAddr, IP)) goto fin;
 
 			while (jmpAddr.size) {
 				auto addr = jmpAddr.data[0];
@@ -622,7 +622,7 @@ void patch(HMODULE hMod)
 						CSLQuery_Initialize_addr = IP - base;
 					}
 					else goto nxt;
-					if (!visited) range_add(visited, addr, j);
+					if (!visited && !range_add(visited, addr, j)) goto fin;
 					jmpAddr.size = 0;
 					if (CDefPolicy_Query_addr && GetInstanceOfTSLicense_addr && IsSingleSessionPerUserEnabled_addr && (IsAllowNonRDPStack_addr || IsAllowNonRDPStack == -1) &&
 						IsSingleSessionPerUser_addr && IsLicenseTypeLocalOnly_addr && CSLQuery_Initialize_addr && GetConnectionProperty_addr) goto fin;
@@ -636,10 +636,11 @@ void patch(HMODULE hMod)
 						operands[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
 						operands[1].reg.value == ZYDIS_REGISTER_EIP) {
 						size_t offset = j + (size_t)operands[0].imm.value.u;
-						if ((offset < addr || offset > j) && !range_in_range(visited, offset)) min_heap_push(&jmpAddr, offset);
+						if ((offset < addr || offset > j) && !range_in_range(visited, offset) &&
+							!min_heap_push(&jmpAddr, offset)) goto fin;
 					}
 					if (instruction.mnemonic == ZYDIS_MNEMONIC_RET || instruction.mnemonic == ZYDIS_MNEMONIC_JMP) {
-						range_add(visited, addr, j);
+						if (!range_add(visited, addr, j)) goto fin;
 						break;
 					}
 				}
@@ -735,7 +736,7 @@ fin:
 
 			while (length >= 5)
 				if (!memcmp((void*)IP, "\x8B\xFF\x55\x8B\xEC", 5)) {
-					min_heap_push(&jmpAddr, IP);
+					if (!min_heap_push(&jmpAddr, IP)) goto fin2;
 
 					while (jmpAddr.size) {
 						auto addr = jmpAddr.data[0];
@@ -764,10 +765,11 @@ fin:
 								operands[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
 								operands[1].reg.value == ZYDIS_REGISTER_EIP) {
 								size_t offset = j + (size_t)operands[0].imm.value.u;
-								if ((offset < addr || offset > j) && !range_in_range(visited, offset)) min_heap_push(&jmpAddr, offset);
+								if ((offset < addr || offset > j) && !range_in_range(visited, offset) &&
+									!min_heap_push(&jmpAddr, offset)) goto fin2;
 							}
 							if (instruction.mnemonic == ZYDIS_MNEMONIC_RET || instruction.mnemonic == ZYDIS_MNEMONIC_JMP) {
-								range_add(visited, addr, j);
+								if (!range_add(visited, addr, j)) goto fin2;
 								break;
 							}
 						}

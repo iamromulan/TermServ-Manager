@@ -40,27 +40,34 @@ static size_t range_next_val(range n, size_t val) {
 	return val;
 }
 
-static void range_add(range &r, size_t start, size_t end) {
+// Out of memory must not end the host process (TermService, or any application that loads rdpendp.dll):
+// report it and let the caller stop scanning
+static bool alloc_failed() {
+	OutputDebugStringA("Out of memory, search stopped\n");
+	return false;
+}
+
+static bool range_add(range &r, size_t start, size_t end) {
 	range_node *prev = r;
 	if (!prev || end < prev->start) {
 		range_node *n = (range_node *)malloc(sizeof(range_node));
-		if (!n) ExitProcess(-7);
+		if (!n) return alloc_failed();
 		n->start = start;
 		n->end = end;
 		n->next = r;
 		r = n;
-		return;
+		return true;
 	}
 	if (end <= prev->end) {
 		if (start < prev->start) prev->start = start;
-		return;
+		return true;
 	}
 	range_node *cur = prev->next;
 	while (cur) {
 		if (end < cur->start) {
 			if (start > prev->end) {
 				range_node *n = (range_node *)malloc(sizeof(range_node));
-				if (!n) ExitProcess(-7);
+				if (!n) return alloc_failed();
 				n->start = start;
 				n->end = end;
 				n->next = cur;
@@ -68,7 +75,7 @@ static void range_add(range &r, size_t start, size_t end) {
 			} else {
 				prev->end = end;
 			}
-			return;
+			return true;
 		}
 		if (end <= cur->end) {
 			if (start < cur->start)
@@ -78,14 +85,14 @@ static void range_add(range &r, size_t start, size_t end) {
 					prev->next = cur->next;
 					free(cur);
 				}
-			return;
+			return true;
 		}
 		prev = cur;
 		cur = cur->next;
 	}
 	if (start > prev->end) {
 		range_node *n = (range_node *)malloc(sizeof(range_node));
-		if (!n) ExitProcess(-7);
+		if (!n) return alloc_failed();
 		n->start = start;
 		n->end = end;
 		n->next = NULL;
@@ -93,6 +100,7 @@ static void range_add(range &r, size_t start, size_t end) {
 	} else if (start >= prev->start && end > prev->end) {
 		prev->end = end;
 	}
+	return true;
 }
 
 typedef struct {
@@ -101,11 +109,12 @@ typedef struct {
 	size_t capacity;
 } min_heap;
 
-static void min_heap_push(min_heap *h, size_t val) {
+static bool min_heap_push(min_heap *h, size_t val) {
 	if (h->size >= h->capacity) {
 		size_t new_cap = h->capacity == 0 ? 8 : h->capacity * 2;
-		h->data = (size_t *)realloc(h->data, new_cap * sizeof(size_t));
-		if (!h->data) ExitProcess(-7);
+		size_t *data = (size_t *)realloc(h->data, new_cap * sizeof(size_t));
+		if (!data) return alloc_failed();
+		h->data = data;
 		h->capacity = new_cap;
 	}
 	h->data[h->size++] = val;
@@ -118,6 +127,7 @@ static void min_heap_push(min_heap *h, size_t val) {
 		h->data[i] = tmp;
 		i = parent;
 	}
+	return true;
 }
 
 static void min_heap_pop(min_heap *h) {
