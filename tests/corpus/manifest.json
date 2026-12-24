@@ -1,25 +1,281 @@
 {
-  "about": "Known termsrv.dll builds and where TermWrap patches them. The binaries are not in git: the test downloads each one from Microsoft's symbol server (msdl.microsoft.com), where the key is <TimeDateStamp, 8 hex digits upper case><SizeOfImage, hex lower case>, and checks its SHA-256. 'regions' are the changed byte ranges as RVA:length, in order: NonRDP, LocalOnly, DefPolicy (2), PropertyDevice (2), SingleUser, then the six CSLQuery policy flags.",
-  "builds": [
-    {
-      "version": "10.0.26100.10248",
-      "arch": "x64",
-      "file": "termsrv.dll",
-      "key": "3C334BE8149000",
-      "sha256": "8B04ACB1B043A5E9AB80660BA32017520D2D82CB3AC936F2BA356A8BADD858CF",
-      "wrapper": "TermWrap",
-      "regions": ["0x47D0E:5", "0x9FDB1:1", "0xA9ACD:5", "0xA9AD4:4", "0xABAF8:5", "0xABAFF:6", "0xAC92B:7",
-                  "0x135350:1", "0x135354:1", "0x135360:1", "0x13536C:1", "0x135370:1", "0x13537C:1"]
-    },
-    {
-      "version": "10.0.26100.9444",
-      "arch": "x64",
-      "file": "termsrv.dll",
-      "key": "1830D6EB140000",
-      "sha256": "5EF166D8F742C318B8586E29D0E96920987DD401B9C517B09C4F6C6AA122DD1C",
-      "wrapper": "TermWrap",
-      "regions": ["0x4616E:5", "0x99801:1", "0xA351D:5", "0xA3524:4", "0xA5548:5", "0xA554F:6", "0xA637B:7",
-                  "0x12D260:1", "0x12D264:1", "0x12D270:1", "0x12D27C:1", "0x12D280:1", "0x12D28C:1"]
-    }
-  ]
+    "about":  "Known termsrv.dll builds and where TermWrap patches them. The binaries are not in git: the test downloads each one from Microsofts symbol server (msdl.microsoft.com), where the key is \u003cTimeDateStamp, 8 hex digits upper case\u003e\u003cSizeOfImage, hex lower case\u003e, and checks its SHA-256. \regions are the changed byte ranges as RVA:length. Every build listed here has all six patches applied.",
+    "builds":  [
+                   {
+                       "version":  "10.0.19041.5678",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "5AF6222D13b000",
+                       "sha256":  "760222497062272F983306246947EA21B33399664BA2A4A2EB3B45258C1F4F0B",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x1842B:7",
+                                       "0x1F415:4",
+                                       "0x1F41A:7",
+                                       "0x4614A:5",
+                                       "0x91A61:1",
+                                       "0x99B8F:5",
+                                       "0x99B96:6",
+                                       "0x125094:1",
+                                       "0x125098:1",
+                                       "0x1250A0:1",
+                                       "0x1250AC:1",
+                                       "0x1250B0:1",
+                                       "0x1250B8:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22000.3260",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "9AF6CBA613c000",
+                       "sha256":  "A8DC95482EA80223C38D895CE588F6B8568EAD0B2C9E7939747265D6C0B415C7",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x16CCF:7",
+                                       "0x1BC45:4",
+                                       "0x1BC4A:7",
+                                       "0x454A4:5",
+                                       "0x9B911:1",
+                                       "0xA4457:5",
+                                       "0xA445E:6",
+                                       "0x123ECC:1",
+                                       "0x123ED0:1",
+                                       "0x123EDC:1",
+                                       "0x123EE4:1",
+                                       "0x123EE8:1",
+                                       "0x123EF4:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22621.6060",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "A332A2A114f000",
+                       "sha256":  "DF44A31CEDC75886B3175F4D85B3D1D1B41C6E872176D759B9AD97ABD5916C7F",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x0C883:7",
+                                       "0x1C745:4",
+                                       "0x1C74A:7",
+                                       "0x4FABD:5",
+                                       "0xA6A31:1",
+                                       "0xAF64F:5",
+                                       "0xAF656:6",
+                                       "0x135FA8:1",
+                                       "0x135FAC:1",
+                                       "0x135FB8:1",
+                                       "0x135FC0:1",
+                                       "0x135FC4:1",
+                                       "0x135FD0:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.9444",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "1830D6EB140000",
+                       "sha256":  "5EF166D8F742C318B8586E29D0E96920987DD401B9C517B09C4F6C6AA122DD1C",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x4616E:5",
+                                       "0x99801:1",
+                                       "0xA351D:5",
+                                       "0xA3524:4",
+                                       "0xA5548:5",
+                                       "0xA554F:6",
+                                       "0xA637B:7",
+                                       "0x12D260:1",
+                                       "0x12D264:1",
+                                       "0x12D270:1",
+                                       "0x12D27C:1",
+                                       "0x12D280:1",
+                                       "0x12D28C:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.10248",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "3C334BE8149000",
+                       "sha256":  "8B04ACB1B043A5E9AB80660BA32017520D2D82CB3AC936F2BA356A8BADD858CF",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x47D0E:5",
+                                       "0x9FDB1:1",
+                                       "0xA9ACD:5",
+                                       "0xA9AD4:4",
+                                       "0xABAF8:5",
+                                       "0xABAFF:6",
+                                       "0xAC92B:7",
+                                       "0x135350:1",
+                                       "0x135354:1",
+                                       "0x135360:1",
+                                       "0x13536C:1",
+                                       "0x135370:1",
+                                       "0x13537C:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.28000.3779",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "00A2AEBD150000",
+                       "sha256":  "8617DC01DE205E69F7100DEEF22C2D7889B3330E1E3EFD88175E7A25B7F004E0",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x2CD81:7",
+                                       "0x56358:5",
+                                       "0xA5547:1",
+                                       "0xAD50D:5",
+                                       "0xAD514:4",
+                                       "0xAE950:5",
+                                       "0xAE957:6",
+                                       "0x13BE28:1",
+                                       "0x13BE2C:1",
+                                       "0x13BE38:1",
+                                       "0x13BE44:1",
+                                       "0x13BE48:1",
+                                       "0x13BE54:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.29698.1000",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "20F0FA3915f000",
+                       "sha256":  "F09A8889F6FEDF9B03C1C7D0613A1416939E0581DEB61D22CE062F92028AE37C",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x204A0:6",
+                                       "0x4F5C8:5",
+                                       "0xA1359:1",
+                                       "0xA949D:5",
+                                       "0xA94A4:4",
+                                       "0xAA72C:5",
+                                       "0xAA733:6",
+                                       "0x138098:1",
+                                       "0x13809C:1",
+                                       "0x1380A8:1",
+                                       "0x1380B4:1",
+                                       "0x1380B8:1",
+                                       "0x1380C4:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.29704.1000",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "0200014E15f000",
+                       "sha256":  "BC9BE9F2A94567B96B48C39A1B55AEC0F29271BA69A0631111EE4BD3705359A9",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x204A0:6",
+                                       "0x4F5C8:5",
+                                       "0xA1359:1",
+                                       "0xA949D:5",
+                                       "0xA94A4:4",
+                                       "0xAA72C:5",
+                                       "0xAA733:6",
+                                       "0x138098:1",
+                                       "0x13809C:1",
+                                       "0x1380A8:1",
+                                       "0x1380B4:1",
+                                       "0x1380B8:1",
+                                       "0x1380C4:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.29708.1003",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "9F776BAB15f000",
+                       "sha256":  "1C68E95A7FD47F452280BB045EEE446968456D86CD33EC95CE7A4A56D0113B13",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x204A0:6",
+                                       "0x4F648:5",
+                                       "0xA1449:1",
+                                       "0xA958D:5",
+                                       "0xA9594:4",
+                                       "0xAA81C:5",
+                                       "0xAA823:6",
+                                       "0x138098:1",
+                                       "0x13809C:1",
+                                       "0x1380A8:1",
+                                       "0x1380B4:1",
+                                       "0x1380B8:1",
+                                       "0x1380C4:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.29712.1000",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "C512AE1B15f000",
+                       "sha256":  "C7737C70D627F0F8A1A5A7502B980C07B172E98AD04EBF7BC5979F6212861D1C",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x204A0:6",
+                                       "0x4F648:5",
+                                       "0xA1699:1",
+                                       "0xA97DD:5",
+                                       "0xA97E4:4",
+                                       "0xAAA6C:5",
+                                       "0xAAA73:6",
+                                       "0x138098:1",
+                                       "0x13809C:1",
+                                       "0x1380A8:1",
+                                       "0x1380B4:1",
+                                       "0x1380B8:1",
+                                       "0x1380C4:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.29716.1001",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "F78A629C163000",
+                       "sha256":  "106C62AB468246030EBD240FF6ED662FB26B6C226D85B0726236B6A6E7DA6A1D",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x202A0:6",
+                                       "0x4F588:5",
+                                       "0xA3F49:1",
+                                       "0xAC08D:5",
+                                       "0xAC094:4",
+                                       "0xAD31C:5",
+                                       "0xAD323:6",
+                                       "0x13C0F8:1",
+                                       "0x13C0FC:1",
+                                       "0x13C108:1",
+                                       "0x13C114:1",
+                                       "0x13C118:1",
+                                       "0x13C124:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.29728.1002",
+                       "arch":  "x64",
+                       "file":  "termsrv.dll",
+                       "key":  "D34F60A0163000",
+                       "sha256":  "94BDFA8C33C44C878BA51F882B5BD68AACDCD8F46733B71B0F46761B83840E3E",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x20290:6",
+                                       "0x4FC38:5",
+                                       "0xA4909:1",
+                                       "0xACA4D:5",
+                                       "0xACA54:4",
+                                       "0xADCDC:5",
+                                       "0xADCE3:6",
+                                       "0x13C1D8:1",
+                                       "0x13C1DC:1",
+                                       "0x13C1E8:1",
+                                       "0x13C1F4:1",
+                                       "0x13C1F8:1",
+                                       "0x13C204:1"
+                                   ]
+                   }
+               ]
 }

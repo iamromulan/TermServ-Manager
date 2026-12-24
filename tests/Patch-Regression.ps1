@@ -46,7 +46,9 @@ $inc = @("/I$Repo\zydis\include", "/I$Repo\zydis\dependencies\zycore\include", "
 Write-Host 'Building patchdiff'
 foreach ($w in 'TermWrap', 'UmWrap', 'EndpWrap') {
     $exe = Join-Path $out "patchdiff_$w.exe"
-    $log = & cl.exe /nologo /O2 /MD /EHsc /std:c++17 /DNDEBUG @inc (Join-Path $Repo 'tools\PatchCheck\patchdiff.cpp') (Join-Path $Repo "$w\Patch.cpp") "/Fo$out\" "/Fe$exe" /link (Join-Path $zydisBin 'Zydis.lib') advapi32.lib 2>&1
+    # Only TermWrap has the per-patch report
+    $defs = @('/DNDEBUG'); if ($w -eq 'TermWrap') { $defs += '/DHAS_REPORT' }
+    $log = & cl.exe /nologo /O2 /MD /EHsc /std:c++17 @defs @inc (Join-Path $Repo 'tools\PatchCheck\patchdiff.cpp') (Join-Path $Repo "$w\Patch.cpp") "/Fo$out\" "/Fe$exe" /link (Join-Path $zydisBin 'Zydis.lib') advapi32.lib 2>&1
     if ($LASTEXITCODE -ne 0) { $log | Write-Host; throw "patchdiff for $w did not build." }
     Pass "patchdiff_$w.exe"
 }
@@ -61,7 +63,10 @@ function Invoke-PatchDiff([string]$Wrapper, [string]$Dll) {
     $code = $LASTEXITCODE
     $ErrorActionPreference = $prev
     $regions = @($lines | ForEach-Object { if ($_ -match 'RVA (0x[0-9A-F]+) len\s+(\d+)') { "$($Matches[1]):$($Matches[2])" } })
-    [pscustomobject]@{ ExitCode = $code; Regions = $regions; Lines = $lines }
+    # TermWrap's report: "report: <patch> <status> ..."; every patch that is not "applied" is listed
+    $notApplied = @($lines | ForEach-Object { if ($_ -match 'report:\s+(\S+)\s+(.+?)\s*$' -and $Matches[2] -notmatch '^applied') { "$($Matches[1]) $($Matches[2])" } })
+    $reported = @($lines | Where-Object { $_ -match 'report:' }).Count
+    [pscustomobject]@{ ExitCode = $code; Regions = $regions; Lines = $lines; Reported = $reported; NotApplied = $notApplied }
 }
 
 # ---- 1. corpus
@@ -83,8 +88,10 @@ foreach ($b in $manifest.builds) {
     $r = Invoke-PatchDiff $b.wrapper $path
     $expected = @($b.regions)
     if ($r.ExitCode -ne 0) { Fail "$name patchdiff exited with $($r.ExitCode)"; continue }
-    if (($r.Regions -join ' ') -eq ($expected -join ' ')) {
-        Pass "$name $($r.Regions.Count) regions, as expected"
+    if (($r.Regions -join ' ') -eq ($expected -join ' ') -and $r.Reported -eq 6 -and -not $r.NotApplied.Count) {
+        Pass "$name $($r.Regions.Count) regions as expected, all 6 patches reported applied"
+    } elseif (($r.Regions -join ' ') -eq ($expected -join ' ')) {
+        Fail "$name regions are right, but the report says: $($r.Reported) patches reported; not applied: $($r.NotApplied -join '; ')"
     } else {
         Fail "$name patched regions changed"
         Write-Host "       expected: $($expected -join ' ')"
@@ -98,7 +105,8 @@ Write-Host "`nWrong DLL (must be left untouched, without a crash)"
 $wrong = Join-Path $env:SystemRoot 'System32\mstscax.dll'
 foreach ($w in 'TermWrap', 'UmWrap', 'EndpWrap') {
     $r = Invoke-PatchDiff $w $wrong
-    if ($r.ExitCode -eq 0 -and $r.Regions.Count -eq 0) { Pass "$w on mstscax.dll: nothing patched" }
+    if ($w -eq 'TermWrap' -and $r.NotApplied.Count -ne 6) { Fail "TermWrap on mstscax.dll: the report should list 6 patches as not found, it lists $($r.NotApplied.Count)" }
+    elseif ($r.ExitCode -eq 0 -and $r.Regions.Count -eq 0) { Pass "$w on mstscax.dll: nothing patched" }
     else { Fail "$w on mstscax.dll: exit $($r.ExitCode), $($r.Regions.Count) regions" }
 }
 

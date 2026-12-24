@@ -15,6 +15,11 @@
 
 extern void patch(HMODULE hMod);
 
+// TermWrap keeps a per-patch report; UmWrap and EndpWrap do not. Build with /DHAS_REPORT to print it.
+#ifdef HAS_REPORT
+#include "../../TermWrap/Report.h"
+#endif
+
 // patch() reports through OutputDebugStringA; print those messages
 static LONG NTAPI Veh(PEXCEPTION_POINTERS e)
 {
@@ -74,5 +79,15 @@ int main(int argc, char** argv)
 		else i++;
 	}
 	printf("  %d patched region(s)\n", changes);
+#ifdef HAS_REPORT
+	auto report = getPatchReport();
+	for (int i = 0; i < PATCH_COUNT; i++) {
+		auto r = report->patch + i;
+		printf("  report: %-14s %-18s", patchName((PatchId)i), patchStatusName(r->status));
+		if (r->writes) printf(" %u change(s), first at 0x%05X", r->writes, r->firstRva);
+		if (r->reason != MISS_NONE) printf(" [%s]", missReasonName(r->reason));
+		printf("\n");
+	}
+#endif
 	return 0;
 }
