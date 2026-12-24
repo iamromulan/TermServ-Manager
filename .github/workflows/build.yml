@@ -1,0 +1,86 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build Zydis (DLL and static, x64 and Win32)
+        shell: cmd
+        run: |
+          msbuild zydis\msvc\zydis\Zydis.vcxproj /m /nologo /v:m /p:Configuration="Release MD DLL" /p:Platform=x64 || exit /b 1
+          msbuild zydis\msvc\zydis\Zydis.vcxproj /m /nologo /v:m /p:Configuration="Release MD DLL" /p:Platform=Win32 || exit /b 1
+          msbuild zydis\msvc\zydis\Zydis.vcxproj /m /nologo /v:m /p:Configuration="Release MT" /p:Platform=x64 /p:OutDir=..\bin\ReleaseX64MT\ || exit /b 1
+          msbuild zydis\msvc\zydis\Zydis.vcxproj /m /nologo /v:m /p:Configuration="Release MT" /p:Platform=Win32 /p:OutDir=..\bin\ReleaseX86MT\ || exit /b 1
+
+      - name: Build wrappers, default (x64 and Win32)
+        shell: cmd
+        run: |
+          msbuild TermWrap.sln /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 || exit /b 1
+          msbuild TermWrap.sln /m /nologo /v:m /p:Configuration=Release /p:Platform=Win32 || exit /b 1
+
+      - name: Build wrappers, static (x64 and Win32)
+        shell: cmd
+        run: |
+          msbuild TermWrap.sln /m /nologo /v:m /p:Configuration=Release /p:Platform=x64 /p:StaticZydis=true || exit /b 1
+          msbuild TermWrap.sln /m /nologo /v:m /p:Configuration=Release /p:Platform=Win32 /p:StaticZydis=true || exit /b 1
+
+      - name: Static build has no extra dependencies
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $bad = 0
+          foreach ($dll in 'x64\ReleaseStatic\TermWrap.dll', 'x64\ReleaseStatic\UmWrap.dll', 'x64\ReleaseStatic\EndpWrap.dll', 'ReleaseStatic\TermWrap.dll', 'ReleaseStatic\EndpWrap.dll') {
+            $deps = @(& $dumpbin.FullName /nologo /dependents $dll | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() })
+            Write-Host "$dll imports: $($deps -join ', ')"
+            foreach ($d in $deps) {
+              if ($d -notmatch '^(KERNEL32|ADVAPI32)\.dll$') { Write-Host "::error::$dll imports $d"; $bad++ }
+            }
+            if (-not $deps.Count) { Write-Host "::error::could not read the imports of $dll"; $bad++ }
+          }
+          if ($bad) { exit 1 }
+
+      - name: Put Zydis.dll next to the default builds
+        shell: pwsh
+        run: |
+          Copy-Item zydis\msvc\bin\ReleaseX64\Zydis.dll x64\Release\
+          Copy-Item zydis\msvc\bin\ReleaseX86\Zydis.dll Release\
+
+      - name: Setup script tests
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Setup-Tests.ps1
+
+      - name: Patch regression
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Patch-Regression.ps1
+
+      - name: Collect the build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out\x64, out\x64-static, out\x86, out\x86-static | Out-Null
+          Copy-Item x64\Release\TermWrap.dll, x64\Release\UmWrap.dll, x64\Release\EndpWrap.dll, x64\Release\Zydis.dll out\x64
+          Copy-Item x64\ReleaseStatic\TermWrap.dll, x64\ReleaseStatic\UmWrap.dll, x64\ReleaseStatic\EndpWrap.dll out\x64-static
+          Copy-Item Release\TermWrap.dll, Release\EndpWrap.dll, Release\Zydis.dll out\x86
+          Copy-Item ReleaseStatic\TermWrap.dll, ReleaseStatic\EndpWrap.dll out\x86-static
+          Copy-Item setup out\setup -Recurse
+          Get-ChildItem out -Recurse -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { '{0}  {1}' -f $_.Hash, (Resolve-Path -Relative $_.Path) } | Tee-Object out\SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TermServ-Manager-${{ github.sha }}
+          path: out

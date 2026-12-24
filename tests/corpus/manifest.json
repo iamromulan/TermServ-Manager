@@ -1,0 +1,25 @@
+{
+  "about": "Known termsrv.dll builds and where TermWrap patches them. The binaries are not in git: the test downloads each one from Microsoft's symbol server (msdl.microsoft.com), where the key is <TimeDateStamp, 8 hex digits upper case><SizeOfImage, hex lower case>, and checks its SHA-256. 'regions' are the changed byte ranges as RVA:length, in order: NonRDP, LocalOnly, DefPolicy (2), PropertyDevice (2), SingleUser, then the six CSLQuery policy flags.",
+  "builds": [
+    {
+      "version": "10.0.26100.10248",
+      "arch": "x64",
+      "file": "termsrv.dll",
+      "key": "3C334BE8149000",
+      "sha256": "8B04ACB1B043A5E9AB80660BA32017520D2D82CB3AC936F2BA356A8BADD858CF",
+      "wrapper": "TermWrap",
+      "regions": ["0x47D0E:5", "0x9FDB1:1", "0xA9ACD:5", "0xA9AD4:4", "0xABAF8:5", "0xABAFF:6", "0xAC92B:7",
+                  "0x135350:1", "0x135354:1", "0x135360:1", "0x13536C:1", "0x135370:1", "0x13537C:1"]
+    },
+    {
+      "version": "10.0.26100.9444",
+      "arch": "x64",
+      "file": "termsrv.dll",
+      "key": "1830D6EB140000",
+      "sha256": "5EF166D8F742C318B8586E29D0E96920987DD401B9C517B09C4F6C6AA122DD1C",
+      "wrapper": "TermWrap",
+      "regions": ["0x4616E:5", "0x99801:1", "0xA351D:5", "0xA3524:4", "0xA5548:5", "0xA554F:6", "0xA637B:7",
+                  "0x12D260:1", "0x12D264:1", "0x12D270:1", "0x12D27C:1", "0x12D280:1", "0x12D28C:1"]
+    }
+  ]
+}
