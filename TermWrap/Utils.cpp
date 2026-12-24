@@ -249,7 +249,8 @@ static size_t pattenMatch(size_t base, PIMAGE_SECTION_HEADER pSection, const voi
 {
 	size_t rdata = base + pSection->VirtualAddress;
 
-	for (size_t i = 0; i < pSection->SizeOfRawData; i += 4)
+	if (pSection->SizeOfRawData < size) return -1;
+	for (size_t i = 0; i <= pSection->SizeOfRawData - size; i += 4)
 		if (!memcmp((void*)(rdata + i), str, size)) return pSection->VirtualAddress + i;
 
 	return -1;
