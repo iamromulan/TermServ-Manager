@@ -86,3 +86,26 @@ jobs:
         with:
           name: TermServ-Manager-${{ github.sha }}
           path: out
+
+  arm64:
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: arm64
+
+      - name: Build TermWrap for ARM64
+        shell: cmd
+        run: msbuild TermWrapARM64\TermWrapARM64.vcxproj /m /nologo /v:m /p:Configuration=Release /p:Platform=ARM64 /p:SolutionDir=%CD%\
+
+      - name: Run the ARM64 search on this machine's termsrv.dll
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Arm64-Check.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TermWrap-ARM64-${{ github.sha }}
+          path: ARM64/Release/*.dll
+          if-no-files-found: warn
