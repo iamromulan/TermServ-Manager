@@ -58,7 +58,7 @@ powershell -ExecutionPolicy Bypass -File setup\TermServ-Setup.ps1 -Action Uninst
 Good to know:
 
 - 64-bit Windows 10 and 11 only (x64; ARM64 is experimental).
-- After a Windows update, run option 1 and check that the engine is still loaded and Remote Desktop is listening.
+- After a Windows update, run option 1. The "Engine report" line says whether every patch was still found in the new `termsrv.dll`; the same report is in Event Viewer under Windows Logs, Application, source `TermWrap`.
 - Antivirus products sometimes flag Remote Desktop wrappers. If one removes `TermWrap.dll`, the Remote Desktop service cannot start: sign in at the console and run Uninstall to get stock Remote Desktop back.
 - Using more than one session at a time on Windows 10 or 11 is outside Microsoft's licence terms. That is your decision to make.
 
@@ -72,16 +72,16 @@ Working today:
 - **Failing safely**: a missing pattern, a fault while patching or running out of memory leaves Remote Desktop running as stock Windows instead of crashing it.
 - **A setup menu**: install, repair, settings and uninstall from one numbered menu. Every install starts from stock, and a failed install goes back to stock by itself.
 - **A static build**: one DLL with Zydis and the C runtime built in, so there is no `Zydis.dll` and no Visual C++ Redistributable to install.
+- **A report of what it did**: every time the Remote Desktop service starts, the engine writes to the Windows Event Log which patches it applied, and for any it missed, why. The setup menu shows the same report.
 - **Automatic checks**: every push is built four ways and tested, and a scheduled job checks current Windows builds (see [Compatibility](#compatibility)).
 
 Planned, roughly in this order:
 
-1. A report of which patches were found and why any were missed, in the Windows Event Log.
-2. Patch matching that does not depend on which registers the compiler happened to use.
-3. Releases, once the core is finished: a single installer you download and run on a fresh Windows system (an `.exe`; a zip with the files and the setup menu as the fallback). It installs to `%ProgramFiles%\TermServ-Manager`.
-4. A Windows service that watches the engine, repairs the `ServiceDll` setting and falls back to stock when something is wrong.
-5. A pre-reboot check: test a `termsrv.dll` that Windows Update has staged before it goes live.
-6. One GUI with a tray icon: status, sessions, settings, logs, install and uninstall.
+1. Patch matching that does not depend on which registers the compiler happened to use.
+2. Releases, once the core is finished: a single installer you download and run on a fresh Windows system (an `.exe`; a zip with the files and the setup menu as the fallback). It installs to `%ProgramFiles%\TermServ-Manager`.
+3. A Windows service that watches the engine, repairs the `ServiceDll` setting and falls back to stock when something is wrong.
+4. A pre-reboot check: test a `termsrv.dll` that Windows Update has staged before it goes live.
+5. One GUI with a tray icon: status, sessions, settings, logs, install and uninstall.
 
 ## Goals
 

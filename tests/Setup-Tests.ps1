@@ -18,6 +18,9 @@ $global:Reg = @{}; $global:Log = New-Object System.Collections.ArrayList; $globa
 function Set-HookValue([string]$Key, [string]$Name, [string]$Value, [string]$Type = 'ExpandString') { $global:Reg["$Key|$Name"] = $Value; [void]$global:Log.Add("set $Name=$Value") }
 function Invoke-Clean { [void]$global:Log.Add('clean') }
 function Restart-UmRdpService { [void]$global:Log.Add('restart-um') }
+function Register-EventSource { [void]$global:Log.Add('register-source') }
+function Unregister-EventSource { [void]$global:Log.Add('unregister-source') }
+function Get-LastReport { return $null }
 function Restart-TermService {
     $global:Restarts++; [void]$global:Log.Add("restart#$($global:Restarts)")
     if ($global:Scenario.FailRestarts -contains $global:Restarts) { throw "simulated restart failure #$($global:Restarts)" }
@@ -42,6 +45,7 @@ Check 'reports success' ($script:InstallOk -eq $true)
 Check 'ServiceDll points at the installed DLL' (Test-SamePath $global:Reg[$key] $InstallDll)
 Check 'one restart' ($global:Restarts -eq 1)
 Check 'clean ran before the hook was set' ($global:Log.IndexOf('clean') -ge 0 -and $global:Log.IndexOf('clean') -lt $global:Log.IndexOf('restart#1'))
+Check 'event source registered before the hook was set' ($global:Log.IndexOf('register-source') -ge 0 -and $global:Log.IndexOf('register-source') -lt $global:Log.IndexOf('restart#1'))
 Check 'files copied' ((Test-Path (Join-Path $inst 'TermWrap.dll')) -and (Test-Path (Join-Path $inst 'Zydis.dll')))
 Check 'no staging folder left' (@(Get-ChildItem $env:TEMP -Filter 'termwrap-setup-*' -ErrorAction SilentlyContinue).Count -eq 0)
 
