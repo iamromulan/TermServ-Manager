@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     A thin wrapper: it runs TermWrap-Setup.ps1 (the script shared with upstream TermWrap) with
-    TermServ Manager's own name and install folder, %ProgramFiles%\TermServ Manager.
+    TermServ Manager's own name and install folder, %ProgramFiles%\TermServ-Manager.
     See TermWrap-Setup.ps1 for what each action does.
 
 .PARAMETER Action
@@ -26,12 +26,14 @@ param(
     [switch]$WithUmWrap
 )
 
+# The product is "TermServ Manager"; its folders use a hyphen instead of the space
 $name = 'TermServ Manager'
+$folder = 'TermServ-Manager'
 $forward = @{
     Action      = $Action
     ProductName = $name
-    InstallDir  = (Join-Path $env:ProgramFiles $name)
-    DataDir     = (Join-Path $env:ProgramData $name)
+    InstallDir  = (Join-Path $env:ProgramFiles $folder)
+    DataDir     = (Join-Path $env:ProgramData $folder)
 }
 if ($Source) { $forward.Source = $Source }
 if ($WithUmWrap) { $forward.WithUmWrap = $true }

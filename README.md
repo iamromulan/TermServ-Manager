@@ -39,8 +39,8 @@ There are no releases yet. Either build the DLLs yourself ([Building](#building)
 
 What Install does:
 
-- Removes any earlier RDP Wrapper, TermWrap or TermServ Manager install first, with a backup in `%ProgramData%\TermServ Manager\backups`.
-- Copies the DLLs to `%ProgramFiles%\TermServ Manager` and points the Remote Desktop service at them. No reboot.
+- Removes any earlier RDP Wrapper, TermWrap or TermServ Manager install first, with a backup in `%ProgramData%\TermServ-Manager\backups`.
+- Copies the DLLs to `%ProgramFiles%\TermServ-Manager` and points the Remote Desktop service at them. No reboot.
 - Checks that the engine is loaded and that Remote Desktop is listening. If not, it puts the stock Windows service back by itself, so a failed install leaves normal single-session Remote Desktop, not a dead one.
 
 **Uninstall** (option 4) goes back to stock Windows. It never turns Remote Desktop off.
@@ -78,7 +78,7 @@ Planned, roughly in this order:
 
 1. A report of which patches were found and why any were missed, in the Windows Event Log.
 2. Patch matching that does not depend on which registers the compiler happened to use.
-3. Releases you can download, so nobody has to build it.
+3. Releases, once the core is finished: a single installer you download and run on a fresh Windows system (an `.exe`; a zip with the files and the setup menu as the fallback). It installs to `%ProgramFiles%\TermServ-Manager`.
 4. A Windows service that watches the engine, repairs the `ServiceDll` setting and falls back to stock when something is wrong.
 5. A pre-reboot check: test a `termsrv.dll` that Windows Update has staged before it goes live.
 6. One GUI with a tray icon: status, sessions, settings, logs, install and uninstall.
