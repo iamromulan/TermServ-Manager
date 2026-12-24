@@ -2,6 +2,8 @@
     Patch regression test.
 
     Builds patchdiff (tools\PatchCheck) with each wrapper's Patch.cpp, then:
+      0. Generated cases: Matcher-Tests.cpp builds code shapes for every register combination and
+         checks what the register-independent patches make of them.
       1. Corpus: for every build in tests\corpus\manifest.json, downloads that termsrv.dll from
          Microsoft's symbol server, checks its SHA-256, and compares the regions patch() changes
          with the expected list. Any difference fails the test.
@@ -54,6 +56,17 @@ foreach ($w in 'TermWrap', 'UmWrap', 'EndpWrap') {
 }
 
 if ($BuildOnly) { exit 0 }
+
+# ---- 0. generated cases for the register-independent patches
+Write-Host "`nRegister-independent patches (generated cases)"
+$mt = Join-Path $out 'matcher-tests.exe'
+$log = & cl.exe /nologo /O2 /MD /EHsc /std:c++17 /DNDEBUG @inc (Join-Path $PSScriptRoot 'Matcher-Tests.cpp') "/Fo$out\" "/Fe$mt" /link (Join-Path $zydisBin 'Zydis.lib') advapi32.lib 2>&1
+if ($LASTEXITCODE -ne 0) { $log | Write-Host; throw 'Matcher-Tests.cpp did not build.' }
+$prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+$mtOut = @(& $mt 2>$null | ForEach-Object { "$_" })
+$mtCode = $LASTEXITCODE
+$ErrorActionPreference = $prev
+if ($mtCode -eq 0) { Pass ($mtOut | Select-Object -Last 1) } else { $mtOut | ForEach-Object { Write-Host "       $_" }; Fail "generated cases: exit code $mtCode" }
 
 function Invoke-PatchDiff([string]$Wrapper, [string]$Dll) {
     # Returns the exit code and the changed regions as "0xRVA:length"

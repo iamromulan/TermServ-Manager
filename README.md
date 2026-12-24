@@ -72,16 +72,16 @@ Working today:
 - **Failing safely**: a missing pattern, a fault while patching or running out of memory leaves Remote Desktop running as stock Windows instead of crashing it.
 - **A setup menu**: install, repair, settings and uninstall from one numbered menu. Every install starts from stock, and a failed install goes back to stock by itself.
 - **A static build**: one DLL with Zydis and the C runtime built in, so there is no `Zydis.dll` and no Visual C++ Redistributable to install.
+- **Patches that do not depend on the compiler's choice of registers**: where a Windows update makes the compiler pick different registers, the engine builds the change for them instead of giving up.
 - **A report of what it did**: every time the Remote Desktop service starts, the engine writes to the Windows Event Log which patches it applied, and for any it missed, why. The setup menu shows the same report.
 - **Automatic checks**: every push is built four ways and tested, and a scheduled job checks current Windows builds (see [Compatibility](#compatibility)).
 
 Planned, roughly in this order:
 
-1. Patch matching that does not depend on which registers the compiler happened to use.
-2. Releases, once the core is finished: a single installer you download and run on a fresh Windows system (an `.exe`; a zip with the files and the setup menu as the fallback). It installs to `%ProgramFiles%\TermServ-Manager`.
-3. A Windows service that watches the engine, repairs the `ServiceDll` setting and falls back to stock when something is wrong.
-4. A pre-reboot check: test a `termsrv.dll` that Windows Update has staged before it goes live.
-5. One GUI with a tray icon: status, sessions, settings, logs, install and uninstall.
+1. Releases, once the core is finished: a single installer you download and run on a fresh Windows system (an `.exe`; a zip with the files and the setup menu as the fallback). It installs to `%ProgramFiles%\TermServ-Manager`.
+2. A Windows service that watches the engine, repairs the `ServiceDll` setting and falls back to stock when something is wrong.
+3. A pre-reboot check: test a `termsrv.dll` that Windows Update has staged before it goes live.
+4. One GUI with a tray icon: status, sessions, settings, logs, install and uninstall.
 
 ## Goals
 
@@ -134,7 +134,7 @@ The setup menu uses the static build when it exists, and the normal one otherwis
 | `TermWrapTest/`, `UmWrapTest/` | Test harnesses. |
 | `zydis/` | [Zydis](https://github.com/zyantific/zydis) disassembler (git submodule). |
 | `setup/` | The setup menu: `TermServ-Setup.cmd` and `.ps1` (TermServ Manager's names), on top of `TermWrap-Setup.ps1` (the script shared with upstream TermWrap). |
-| `tests/` | `Setup-Tests.ps1` (setup script, with the registry and service calls mocked) and `Patch-Regression.ps1` (patched bytes against the known builds listed in `tests/corpus`). Both are safe to run anywhere. |
+| `tests/` | `Setup-Tests.ps1` (setup script, with the registry and service calls mocked), `Patch-Regression.ps1` (patched bytes against the known builds listed in `tests/corpus`) and `Matcher-Tests.cpp` (about 2,000 generated code shapes for the register-independent patches). Both are safe to run anywhere. |
 | `Static.props` | Settings for the optional static build. |
 | `tools/Compatibility/` | The scheduled compatibility check that writes `COMPATIBILITY.md` and the table above. |
 | `tools/PatchCheck/` | `patchdiff`: shows exactly which bytes a wrapper changes in a DLL, without touching the running system. |
