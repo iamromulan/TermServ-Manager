@@ -23,6 +23,24 @@ HRESULT CALLBACK DllCanUnloadNow() {
 	return _DllCanUnloadNow();
 }
 
+// EndpWrap is loaded by every application that plays or records remote audio.
+// A fault while searching rdpendp.dll must not crash that application:
+// log it and carry on unpatched.
+// 64-bit only: the x86 build links msvcrt.dll without the static CRT, so it has no _except_handler4.
+static void safePatch(HMODULE h)
+{
+#ifdef _WIN64
+	__try {
+		patch(h);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		OutputDebugStringA("Exception while patching rdpendp.dll, patch skipped\n");
+	}
+#else
+	patch(h);
+#endif
+}
+
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
 {
 	if (fdwReason == DLL_PROCESS_ATTACH) {
@@ -33,7 +51,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
 		_DllGetClassObject = (LPFNGETCLASSOBJECT)GetProcAddress(hMod, "DllGetClassObject");
 		_DllCanUnloadNow = (LPFNCANUNLOADNOW)GetProcAddress(hMod, "DllCanUnloadNow");
 
-		patch(hMod);
+		safePatch(hMod);
 	}
 	else if (fdwReason == DLL_PROCESS_DETACH)
 		FreeLibrary(hMod);

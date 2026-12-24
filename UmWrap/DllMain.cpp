@@ -48,6 +48,18 @@ void WINAPI SvchostPushServiceGlobals(void* lpGlobalData)
 	_SvchostPushServiceGlobals(lpGlobalData);
 }
 
+// A fault while searching umrdp.dll must not take UmRdpService down:
+// log it and carry on with whatever was patched before the fault.
+static void safePatch(HMODULE h)
+{
+	__try {
+		patch(h);
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) {
+		OutputDebugStringA("Exception while patching umrdp.dll, remaining patches skipped\n");
+	}
+}
+
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
 {
 	if (fdwReason == DLL_PROCESS_ATTACH) {
@@ -58,7 +70,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
 		_SvchostPushServiceGlobals = (SVCHOSTPUSHSERVICEGLOBALS)GetProcAddress(hMod, "SvchostPushServiceGlobals");
 
 		SetThreadsState(false);
-		patch(hMod);
+		safePatch(hMod);
 		SetThreadsState(true);
 	}
 	else if (fdwReason == DLL_PROCESS_DETACH)

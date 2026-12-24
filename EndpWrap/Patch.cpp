@@ -9,8 +9,16 @@ void patch(HMODULE hMod)
 	auto pNT = (PIMAGE_NT_HEADERS)(base + pDos->e_lfanew);
 	auto rdata = findSection(pNT, ".rdata");
 	if (!rdata) rdata = findSection(pNT, ".text");
+	if (!rdata) {
+		OutputDebugStringA(".rdata section not found, nothing patched\n");
+		return;
+	}
 
 	auto AudioCaptureAllowed = pattenMatch(base, rdata, AllowAudioCapture, sizeof(AllowAudioCapture));
+	if (AudioCaptureAllowed == -1) {
+		OutputDebugStringA("AllowAudioCapture not found\n");
+		return;
+	}
 
 	ZydisDecoder decoder;
 #ifndef _WIN64
@@ -19,6 +27,10 @@ void patch(HMODULE hMod)
 	min_heap jmpAddr = {};
 
 	auto text = findSection(pNT, ".text");
+	if (!text) {
+		OutputDebugStringA(".text section not found, nothing patched\n");
+		return;
+	}
 	size_t IP = base + text->VirtualAddress;
 	size_t length = text->SizeOfRawData;
 	ZydisDecodedInstruction instruction;
@@ -26,7 +38,7 @@ void patch(HMODULE hMod)
 
 	while (length >= 5)
 		if (!memcmp((void*)IP, "\x8B\xFF\x55\x8B\xEC", 5)) {
-			min_heap_push(&jmpAddr, IP);
+			if (!min_heap_push(&jmpAddr, IP)) goto fin;
 
 			while (jmpAddr.size) {
 				auto addr = jmpAddr.data[0];
@@ -65,10 +77,11 @@ void patch(HMODULE hMod)
 						operands[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
 						operands[1].reg.value == ZYDIS_REGISTER_EIP) {
 						size_t offset = j + (size_t)operands[0].imm.value.u;
-						if ((offset < addr || offset > j) && !range_in_range(visited, offset)) min_heap_push(&jmpAddr, offset);
+						if ((offset < addr || offset > j) && !range_in_range(visited, offset) &&
+							!min_heap_push(&jmpAddr, offset)) goto fin;
 					}
 					if (instruction.mnemonic == ZYDIS_MNEMONIC_RET || instruction.mnemonic == ZYDIS_MNEMONIC_JMP) {
-						range_add(visited, addr, j);
+						if (!range_add(visited, addr, j)) goto fin;
 						break;
 					}
 				}
@@ -82,13 +95,17 @@ void patch(HMODULE hMod)
 			IP++;
 			length--;
 		}
+fin:
 	min_heap_free(&jmpAddr);
 	range_clear(visited);
 #else
 	auto pExceptionDirectory = pNT->OptionalHeader.DataDirectory + IMAGE_DIRECTORY_ENTRY_EXCEPTION;
 	auto FunctionTable = (PRUNTIME_FUNCTION)(base + pExceptionDirectory->VirtualAddress);
 	auto FunctionTableSize = pExceptionDirectory->Size / (DWORD)sizeof(RUNTIME_FUNCTION);
-	if (!FunctionTableSize) return;
+	if (!FunctionTableSize) {
+		OutputDebugStringA("Exception directory not found, nothing patched\n");
+		return;
+	}
 
 	ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
 

@@ -239,13 +239,19 @@ void patch(HMODULE hMod)
 	auto pNT = (PIMAGE_NT_HEADERS)(base + pDos->e_lfanew);
 	auto text = findSection(pNT, ".text");
 	auto rdata = findSection(pNT, ".rdata");
+	if (!text) {
+		OutputDebugStringA(".text section not found, nothing patched\n");
+		return;
+	}
 	if (!rdata) rdata = text;
 
 	auto CDefPolicy_Query = pattenMatch(base, rdata, Query, sizeof(Query) - 1);
 	auto GetInstanceOfTSLicense = pattenMatch(base, rdata, InstanceOfLicense, sizeof(InstanceOfLicense) - 1);
 	auto IsSingleSessionPerUserEnabled = pattenMatch(base, rdata, SingleSessionEnabled, sizeof(SingleSessionEnabled) - 1);
 	auto IsSingleSessionPerUser = pattenMatch(base, rdata, "IsSingleSessionPerUser", sizeof("IsSingleSessionPerUser"));
-	if (!memcmp((void*)(base + IsSingleSessionPerUser - 8), "CUtils::", 8)) IsSingleSessionPerUser -= 8;
+	// pattenMatch returns (size_t)-1 when the string is missing; only look back for the "CUtils::" prefix on a real hit
+	if (IsSingleSessionPerUser != (size_t)-1 && IsSingleSessionPerUser >= rdata->VirtualAddress + 8 &&
+		!memcmp((void*)(base + IsSingleSessionPerUser - 8), "CUtils::", 8)) IsSingleSessionPerUser -= 8;
 	auto IsLicenseTypeLocalOnly = pattenMatch(base, rdata, LocalOnly, sizeof(LocalOnly) - 1);
 	auto bRemoteConnAllowed = pattenMatch(base, rdata, AllowRemote, sizeof(AllowRemote));
 
