@@ -9,6 +9,10 @@ SERVICEMAIN _ServiceMain;
 SVCHOSTPUSHSERVICEGLOBALS _SvchostPushServiceGlobals;
 
 extern void patch(HMODULE hMod);
+// The event log report (Patch.cpp)
+extern void logReport(HMODULE target, bool exception);
+
+static bool patchFault;
 
 void SetThreadsState(bool Resume)
 {
@@ -40,6 +44,8 @@ void SetThreadsState(bool Resume)
 
 void WINAPI ServiceMain(DWORD dwArgc, LPTSTR* lpszArgv)
 {
+	// Report here, not in DllMain: writing to the event log under the loader lock could deadlock
+	logReport(hMod, patchFault);
 	_ServiceMain(dwArgc, lpszArgv);
 }
 
@@ -50,14 +56,21 @@ void WINAPI SvchostPushServiceGlobals(void* lpGlobalData)
 
 // A fault while searching umrdp.dll must not take UmRdpService down:
 // log it and carry on with whatever was patched before the fault.
+// Not in the default x86 build: it links msvcrt.dll without the static CRT, so it has no
+// _except_handler4. The static build (Static.props) has one and defines TERMWRAP_STATIC_CRT.
 static void safePatch(HMODULE h)
 {
+#if defined(_WIN64) || defined(TERMWRAP_STATIC_CRT)
 	__try {
 		patch(h);
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER) {
+		patchFault = true;
 		OutputDebugStringA("Exception while patching umrdp.dll, remaining patches skipped\n");
 	}
+#else
+	patch(h);
+#endif
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)

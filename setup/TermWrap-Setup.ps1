@@ -26,7 +26,7 @@
     its parent, or the repo's build output (..\x64\Release).
 
 .PARAMETER WithUmWrap
-    Also install UmWrap.dll (camera and USB redirection on Home and Server editions, x64 only).
+    Also install UmWrap.dll (camera and USB redirection on Home and Server editions).
 
 .PARAMETER ProductName
 .PARAMETER InstallDir
@@ -222,7 +222,8 @@ function Unregister-EventSource {
 
 function Get-LastReport {
     # The newest report TermWrap wrote: 1 = all patches applied, 2 = some missing, 3 = the search faulted
-    $e = Get-WinEvent -LogName Application -FilterXPath "*[System[Provider[@Name='$EventSource']]]" -MaxEvents 1 -ErrorAction SilentlyContinue
+    # (UmWrap and EndpWrap write to the same source with other IDs)
+    $e = Get-WinEvent -LogName Application -FilterXPath "*[System[Provider[@Name='$EventSource'] and (EventID=1 or EventID=2 or EventID=3)]]" -MaxEvents 1 -ErrorAction SilentlyContinue
     if (-not $e) { return $null }
     $text = if ($e.Properties.Count) { [string]$e.Properties[0].Value } else { '' }
     $started = $null
@@ -236,6 +237,24 @@ function Get-LastReport {
         # The engine writes its report as the service starts. Anything else (a report from an earlier
         # start, or one written by a test tool) does not describe the running service.
         Current = ($started -and $e.TimeCreated -ge $started.AddSeconds(-5) -and $e.TimeCreated -le $started.AddMinutes(2))
+    }
+}
+
+function Get-UmWrapReport {
+    # The newest report UmWrap wrote: 11 = both changes made, 12 = one missing, 13 = the search faulted
+    $e = Get-WinEvent -LogName Application -FilterXPath "*[System[Provider[@Name='$EventSource'] and (EventID=11 or EventID=12 or EventID=13)]]" -MaxEvents 1 -ErrorAction SilentlyContinue
+    if (-not $e) { return $null }
+    $text = if ($e.Properties.Count) { [string]$e.Properties[0].Value } else { '' }
+    $started = $null
+    $svc = Get-CimInstance Win32_Service -Filter "Name='UmRdpService'"
+    if ($svc -and $svc.ProcessId) { $started = (Get-Process -Id $svc.ProcessId -ErrorAction SilentlyContinue).StartTime }
+    [pscustomobject]@{
+        Time    = $e.TimeCreated
+        Id      = $e.Id
+        Text    = $text
+        Summary = (($text -split "`r?`n")[0] -replace '^umrdp\.dll \S+: ', '')
+        # UmRdpService may share its process with other services, which then started earlier
+        Current = ($started -and $e.TimeCreated -ge $started.AddSeconds(-5))
     }
 }
 
@@ -312,6 +331,15 @@ function Show-Status {
         Write-Host 'Engine report    : none for this start (older TermWrap builds do not write one)'
     }
     Write-Host ("UmRdpService     : ServiceDll = {0}" -f $s.UmRdpServiceDll)
+    if ($s.UmRdpServiceDll -match 'UmWrap\.dll') {
+        $um = Get-UmWrapReport
+        if ($um -and $um.Current) {
+            Write-Host ("UmWrap report    : {0} ({1:HH:mm:ss})" -f $um.Summary, $um.Time)
+            ($um.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Host "                   $_" }
+        } else {
+            Write-Host 'UmWrap report    : none yet (UmRdpService writes it when it starts)'
+        }
+    }
     Write-Host ("AudioEnumerator  : {0}" -f $s.AudioEnumerator)
     Write-Host ("termsrv.dll      : {0}, signature {1}" -f $s.TermsrvVersion, $s.TermsrvSigned)
     Write-Host ("Remote Desktop   : {0}; port {1} {2}" -f $(if ($s.RdpEnabled) { 'on' } else { 'OFF' }), (Get-RdpPort), $(if (Test-Listener) { 'listening' } else { 'NOT listening' }))
@@ -556,8 +584,11 @@ function Test-Source($Src, [bool]$UmWrap) {
         }
     }
     if ($UmWrap) {
-        if ($Src.Arch -ne 'x64') { throw 'UmWrap only supports x64.' }
         if (-not $Src.UmWrap) { throw "UmWrap.dll is not in $($Src.Dir)." }
+        $got = Get-PeMachine $Src.UmWrap
+        if ($got -ne $want) {
+            throw ("{0} is not a {1} build (machine type 0x{2:X4}). Use the DLLs for this Windows architecture." -f $Src.UmWrap, $Src.Arch, $got)
+        }
     }
 }
 
@@ -643,7 +674,17 @@ function Invoke-Install([bool]$UmWrap = $false) {
                 ($rep.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Bad "  $_" }
             }
         }
-        if ($UmWrap) { Write-Ok 'UmWrap is installed. USB redirection also needs the group policy settings from the README.' }
+        if ($UmWrap) {
+            Write-Ok 'UmWrap is installed. USB redirection also needs the group policy settings from the README.'
+            $um = Get-UmWrapReport
+            if ($um -and $um.Current) {
+                if ($um.Id -eq 11) { Write-Ok "UmWrap report: $($um.Summary)" }
+                else {
+                    Write-Bad "UmWrap report: $($um.Summary)"
+                    ($um.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Bad "  $_" }
+                }
+            }
+        }
     }
     # Not returned: native tools called on the way (reg, sfc) write to the output stream
     $script:InstallOk = $ok
@@ -734,7 +775,7 @@ function Invoke-InstallFromMenu {
     $src = Find-Source
     $um = [bool]$WithUmWrap
     $ed = Get-Edition
-    if (-not $um -and $ed.NeedsUmWrap -and $src.UmWrap -and $src.Arch -eq 'x64') {
+    if (-not $um -and $ed.NeedsUmWrap -and $src.UmWrap) {
         Write-Host ''
         Write-Host "This is $($ed.Name). UmWrap adds camera and USB redirection, which this edition lacks."
         $um = ((Read-Host 'Install UmWrap too? [y/N]') -match '^[yY]')
