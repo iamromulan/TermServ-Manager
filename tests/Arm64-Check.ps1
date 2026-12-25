@@ -71,7 +71,8 @@ if ($r.ExitCode -ne 0 -or $r.Regions -ne 0) { $failed++; "  FAIL exit $($r.ExitC
 # UmWrap: the same kind of check for umrdp.dll (two policy checks become "allowed")
 "`numrdp.dll (UmWrap for ARM64)"
 $umExe = Join-Path $out 'patchdiff_UmWrapARM64.exe'
-$umCmd = "`"$devcmd`" -arch=arm64 -host_arch=arm64 >nul 2>nul && cl.exe /nologo /O2 /MD /EHsc /std:c++17 /DNDEBUG `"$($src[0])`" `"$Repo\UmWrapARM64\PatchARM64.cpp`" `"/Fo$out/um_`" `"/Fe$umExe`" /link advapi32.lib"
+New-Item -ItemType Directory -Force -Path (Join-Path $out 'um') | Out-Null
+$umCmd = "`"$devcmd`" -arch=arm64 -host_arch=arm64 >nul 2>nul && cl.exe /nologo /O2 /MD /EHsc /std:c++17 /DNDEBUG `"$($src[0])`" `"$Repo\UmWrapARM64\PatchARM64.cpp`" `"/Fo$out/um/`" `"/Fe$umExe`" /link advapi32.lib"
 $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 $umLog = cmd /c $umCmd 2>&1
 $umCode = $LASTEXITCODE
