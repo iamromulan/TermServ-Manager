@@ -18,7 +18,7 @@ My rewrite of [rdpwrap](https://github.com/stascorp/rdpwrap)
 
 ### Install with the setup script
 
-Put `TermWrap-Setup.cmd` and `TermWrap-Setup.ps1` (from the `setup` folder) in the same folder as the dlls for your architecture, then double-click `TermWrap-Setup.cmd`. It asks for administrator rights and shows a menu:
+Put `SetupMenu.cmd` (from the `setup` folder) in the same folder as the dlls, then double-click it. It asks for administrator rights and shows a menu:
 
 ```
 1) Status
@@ -28,11 +28,15 @@ Put `TermWrap-Setup.cmd` and `TermWrap-Setup.ps1` (from the `setup` folder) in t
 5) Exit
 ```
 
-Install first removes any earlier RDP Wrapper or TermWrap install (with a backup under `%ProgramData%\TermWrap\backups`), copies the dlls to "%ProgramFiles%\RDP Wrapper\" and restarts the Remote Desktop service, so no reboot is needed. If Remote Desktop does not come back, it puts the stock Windows service back by itself. On server and home editions it offers to install UmWrap too.
+Install first removes any earlier RDP Wrapper or TermWrap install (with a backup under `%ProgramData%\TermWrap\backups`), copies the dlls to "%ProgramFiles%\RDP Wrapper\" and restarts the Remote Desktop service, so no reboot is needed. If Remote Desktop does not come back, it puts the stock Windows service back by itself. On server and home editions it installs UmWrap and EndpWrap too (EndpWrap only from a static build, with the x86 `EndpWrap.dll` beside it on 64-bit Windows).
+
+The folder may hold more than one architecture: the script takes `TermWrap.dll` when it is the right one for this Windows, and also knows the names `TermWrap-x64.dll`, `TermWrap-x86.dll`, `TermWrap-arm64.dll` and a folder per architecture (`x64\TermWrap.dll`). The same goes for UmWrap and EndpWrap.
+
+`SetupMenu.cmd` is a cmd file and a PowerShell script in one, so its text can also be run straight from the internet (`irm <address of SetupMenu.cmd> | iex`). With no dlls beside it, it downloads `TermWrap.zip` and `TermWrap.zip.sha256` from the newest release of the repository named in the settings block at its top, checks the SHA-256 and installs from that. A project that ships TermWrap under its own name changes that block.
 
 Restarting the Remote Desktop service disconnects every Remote Desktop session (programs keep running), so run it from the console if you can.
 
-The script supports 64-bit Windows only (x64 and ARM64) and does not install EndpWrap. For scripts, `-Action Status`, `-Action Install` and `-Action Uninstall` run without questions.
+The script works on x64, x86 and ARM64 Windows. For scripts, `SetupMenu.cmd -Action Status`, `-Action Install` and `-Action Uninstall` run without questions; `-Extras All` or `-Extras None` decides about UmWrap and EndpWrap whatever the edition.
 
 ### Install manually
 

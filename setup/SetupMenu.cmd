@@ -1,10 +1,24 @@
+<# : batch part (PowerShell reads this block as a comment)
+@set "SETUPMENU_PS=powershell.exe"
+@if exist "%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe" set "SETUPMENU_PS=%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+@set "SETUPMENU_FILE=%~f0"
+@(goto) 2>nul & "%SETUPMENU_PS%" -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($env:SETUPMENU_FILE))) %*"
+#>
 <#
 .SYNOPSIS
     Menu-driven setup for TermWrap: status, install or repair, settings, uninstall.
 
 .DESCRIPTION
-    Run it with no arguments (or double-click TermWrap-Setup.cmd) for a numbered menu.
-    It asks for administrator rights by itself.
+    One file. Double-click SetupMenu.cmd for a numbered menu; it asks for administrator rights by
+    itself. The same file is a PowerShell script, so it can also be run straight from the
+    internet:   irm <address of SetupMenu.cmd> | iex
+
+    Where the dlls come from:
+      * the folder the file is in (an unpacked release, or the install folder), or -Source
+      * otherwise the newest release is downloaded, checked against its SHA-256 and unpacked
+
+    It installs what this Windows needs: the dlls for its architecture (x64, x86 or ARM64), and
+    UmWrap and EndpWrap only on the editions that lack the features they add (Home and Server).
 
     Rules it follows:
       * Every install starts from stock. Install first removes whatever wrapper is there
@@ -22,51 +36,97 @@
     Status, Install and Uninstall run without questions, for use from other scripts.
 
 .PARAMETER Source
-    Folder with TermWrap.dll (and Zydis.dll, UmWrap.dll if used). Default: the script's folder,
-    its parent, or the repo's build output (..\x64\Release).
+    Folder with the dlls. Accepted names: TermWrap-x64.dll (as in a release), TermWrap.dll, or
+    x64\TermWrap.dll; the same for UmWrap and EndpWrap, and for x86 and arm64.
+    From cmd, put a path with spaces in single quotes: -Source 'C:\My Folder'
+
+.PARAMETER Extras
+    UmWrap (camera and USB redirection) and EndpWrap (audio recording redirection).
+    Auto (default): on Home and Server editions. All: always. None: never.
 
 .PARAMETER WithUmWrap
-    Also install UmWrap.dll (camera and USB redirection on Home and Server editions).
+.PARAMETER WithEndpWrap
+    Install that one whatever -Extras says.
+
+.PARAMETER Tag
+    Download this release instead of the newest one (for example a pre-release).
 
 .PARAMETER ProductName
 .PARAMETER InstallDir
 .PARAMETER DataDir
-    Name and folders, for projects that ship TermWrap under their own name.
-    Defaults: TermWrap, %ProgramFiles%\RDP Wrapper, %ProgramData%\TermWrap.
+    Override the names in the settings block below (used by the tests).
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\TermWrap-Setup.ps1
+    SetupMenu.cmd
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\TermWrap-Setup.ps1 -Action Install -Source C:\Downloads\TermWrap\x64
+    SetupMenu.cmd -Action Install -Source C:\Downloads\TermWrap
 
 .NOTES
     TermWrap is by llccd and contributors: https://github.com/llccd/TermWrap
     This script was contributed from TermServ Manager: https://github.com/iamromulan/TermServ-Manager
-    64-bit Windows only (x64, ARM64). On 32-bit Windows use the .reg files from the release.
+    Windows PowerShell 5.1, which every supported Windows has.
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('Menu', 'Status', 'Install', 'Uninstall', 'Clean', 'Settings')]
     [string]$Action = 'Menu',
     [string]$Source,
+    [ValidateSet('Auto', 'All', 'None')]
+    [string]$Extras = 'Auto',
     [switch]$WithUmWrap,
-    [string]$ProductName = 'TermWrap',
+    [switch]$WithEndpWrap,
+    [string]$Tag,
+    [string]$ProductName,
     [string]$InstallDir,
     [string]$DataDir
 )
 
+# ---------------------------------------------------------------------------------------------
+# What this script installs. A project that ships TermWrap under its own name changes this
+# block and nothing else.
+# ---------------------------------------------------------------------------------------------
+$Default = @{
+    ProductName = 'TermWrap'
+    InstallDir  = '%ProgramFiles%\RDP Wrapper'
+    DataDir     = '%ProgramData%\TermWrap'
+    # "Install from the internet" downloads <ReleaseZip> and <ReleaseZip>.sha256 from this
+    # repository's newest release on GitHub
+    ReleaseRepo = 'llccd/TermWrap'
+    ReleaseZip  = 'TermWrap.zip'
+    # Filled in when a release is packaged. That copy of the script then downloads the release it
+    # came with, so the script and the dlls always match. Empty: the newest release.
+    ReleaseTag  = ''
+    CreditLine  = 'TermWrap by llccd and contributors - https://github.com/llccd/TermWrap'
+}
+# ---------------------------------------------------------------------------------------------
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 
-if (-not $InstallDir) { $InstallDir = Join-Path $env:ProgramFiles 'RDP Wrapper' }
-if (-not $DataDir)    { $DataDir = Join-Path $env:ProgramData $ProductName }
+if (-not $ProductName) { $ProductName = $Default.ProductName }
+if (-not $InstallDir)  { $InstallDir = [Environment]::ExpandEnvironmentVariables($Default.InstallDir) }
+if (-not $DataDir)     { $DataDir = [Environment]::ExpandEnvironmentVariables($Default.DataDir) }
+$ReleaseRepo = $Default.ReleaseRepo
+$ReleaseZip  = $Default.ReleaseZip
+$ReleaseTag  = $Default.ReleaseTag
+if (-not $Tag) { $Tag = $ReleaseTag }
+$CreditLine  = $Default.CreditLine
 $InstallDir  = $InstallDir.TrimEnd('\')
 $InstallDll  = Join-Path $InstallDir 'TermWrap.dll'
 $UmWrapDll   = Join-Path $InstallDir 'UmWrap.dll'
 $Sys32       = Join-Path $env:SystemRoot 'System32'
 $SysWow      = Join-Path $env:SystemRoot 'SysWOW64'
 $Interactive = ($Action -eq 'Menu' -or $Action -eq 'Settings')
-$CreditLine  = 'TermWrap by llccd and contributors - https://github.com/llccd/TermWrap'
+# The file this script was started from (set by the batch part). Empty when its text was piped
+# to iex: then there is no file, and the dlls come from a release.
+$ScriptFile  = $env:SETUPMENU_FILE
+if ($ScriptFile -and -not (Test-Path -LiteralPath $ScriptFile)) { $ScriptFile = $null }
+$ScriptDir   = if ($ScriptFile) { Split-Path $ScriptFile -Parent } else { $null }
+$ScriptName  = 'SetupMenu.cmd'
+
+# Changed while the script runs. A table, so the functions below can change it whatever scope
+# they run in (the file is started as a script block, where $script: is not this scope).
+$State = @{ Source = $Source; InstallOk = $false; ExitCode = 0 }
 
 $Stock = @{
     TermService  = '%SystemRoot%\System32\termsrv.dll'
@@ -128,6 +188,18 @@ function ConvertTo-RegPath([string]$Path) {
         return '%ProgramFiles%' + $Path.Substring($env:ProgramFiles.Length)
     }
     return $Path
+}
+
+function Remove-AtReboot([string]$Path) {
+    # A dll that a running program still has loaded cannot be deleted now. It can be renamed,
+    # which frees the name for a new install, and Windows deletes the renamed file at the next boot.
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+        Initialize-Native
+        $old = '{0}.{1}.old' -f $Path, [guid]::NewGuid().ToString('N').Substring(0, 8)
+        Move-Item -LiteralPath $Path -Destination $old -Force
+        return [TermWrapSetup.Native]::MoveFileExW($old, $null, 4)    # MOVEFILE_DELAY_UNTIL_REBOOT
+    } catch { return $false }
 }
 
 function Get-TermServicePid {
@@ -192,8 +264,9 @@ function Get-Edition {
         # The registry ProductName still says "Windows 10" on Windows 11; the WMI caption is right
         Name        = ([string](Get-CimInstance Win32_OperatingSystem).Caption).Replace('Microsoft ', '').Trim()
         EditionId   = $id
-        # UmWrap is only needed where Windows does not have camera/USB redirection built in
-        NeedsUmWrap = ($id -like 'Core*' -or $id -like 'Server*')
+        # UmWrap and EndpWrap are only needed where Windows leaves out camera/USB and audio
+        # recording redirection: the Home ("Core...") and Server editions
+        NeedsExtras = ($id -like 'Core*' -or $id -like 'Server*')
     }
 }
 
@@ -311,6 +384,12 @@ function Show-Summary {
         $(if ($listen) { "listening on port $(Get-RdpPort)" } else { 'NOT listening' })
     if ($rdp -and -not $listen) { Write-Host $line -ForegroundColor Yellow } else { Write-Host $line }
     Show-LastReport
+    $extras = @()
+    if ((Get-RawValue $UmRdpParams 'ServiceDll') -match 'UmWrap\.dll') { $extras += 'UmWrap (camera, USB)' }
+    if ((Get-RawValue $RdpTcp 'AudioEnumeratorDll') -ieq 'EndpWrap.dll') { $extras += 'EndpWrap (audio recording)' }
+    if ($extras.Count) { Write-Host "  Also installed : $($extras -join ', ')" }
+    $on = @($Settings | ForEach-Object { '{0} {1}' -f $_.Short, $(if ((Get-SettingState $_).IsOn) { 'ON' } else { 'OFF' }) })
+    Write-Host "  Settings       : $($on -join ', ')"
 }
 
 function Show-Status {
@@ -341,6 +420,11 @@ function Show-Status {
         }
     }
     Write-Host ("AudioEnumerator  : {0}" -f $s.AudioEnumerator)
+    if ($s.AudioEnumerator -ieq 'EndpWrap.dll') {
+        $dirs = @($Sys32); if ([Environment]::Is64BitOperatingSystem) { $dirs += $SysWow }
+        $missing = @($dirs | Where-Object { -not (Test-Path -LiteralPath (Join-Path $_ 'EndpWrap.dll')) })
+        if ($missing.Count) { Write-Bad "EndpWrap.dll is missing in $($missing -join ', '): programs loaded from there get no remote audio. Run Install / repair, or Uninstall." }
+    }
     Write-Host ("termsrv.dll      : {0}, signature {1}" -f $s.TermsrvVersion, $s.TermsrvSigned)
     Write-Host ("Remote Desktop   : {0}; port {1} {2}" -f $(if ($s.RdpEnabled) { 'on' } else { 'OFF' }), (Get-RdpPort), $(if (Test-Listener) { 'listening' } else { 'NOT listening' }))
     Write-Host ("Other sessions   : {0} signed in" -f (Get-OtherSessionCount))
@@ -466,7 +550,8 @@ function Invoke-Clean {
             Remove-Item -LiteralPath $p -Recurse -Force
             Write-Ok "Removed $p"
         } catch {
-            Write-Bad "Could not remove $p (still in use?). Delete it after the next reboot."
+            if (Remove-AtReboot $p) { Write-Ok "$p is in use by a running program; Windows removes it at the next restart" }
+            else { Write-Bad "Could not remove $p (still in use?). Delete it after the next reboot." }
         }
     }
     # EndpWrap needs Zydis.dll next to it in System32/SysWOW64; remove it only if EndpWrap was there
@@ -508,8 +593,18 @@ function Invoke-Clean {
 }
 
 # ---------------------------------------------------------------------------------------------
-# Install
+# Finding the files
 # ---------------------------------------------------------------------------------------------
+$MachineOf = @{ x64 = 0x8664; x86 = 0x014C; arm64 = 0xAA64 }
+
+function Get-OsArch {
+    # The architecture of Windows itself, whatever kind of process this is
+    if (-not [Environment]::Is64BitOperatingSystem) { return 'x86' }
+    $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+    if ($cpu -and [int]$cpu.Architecture -eq 12) { return 'arm64' }
+    return 'x64'
+}
+
 function Get-PeMachine([string]$Path) {
     $b = [IO.File]::ReadAllBytes($Path)
     if ($b.Length -lt 0x40 -or $b[0] -ne 0x4D -or $b[1] -ne 0x5A) { return 0 }
@@ -524,79 +619,190 @@ function Test-NeedsZydis([string]$Path) {
     return $text.IndexOf('Zydis.dll', [StringComparison]::OrdinalIgnoreCase) -ge 0
 }
 
-function Test-LoadLibrary([string]$Path) {
-    # Zydis.dll is a plain library, so loading it here is safe. It fails when its own
-    # dependencies (the Visual C++ runtime) are missing, which would also stop TermService.
+function Initialize-Native {
     if (-not ('TermWrapSetup.Native' -as [type])) {
         Add-Type -Namespace TermWrapSetup -Name Native -MemberDefinition @'
 [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string path);
 [DllImport("kernel32")] public static extern bool FreeLibrary(IntPtr h);
+[DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool MoveFileExW(string from, string to, int flags);
 '@
     }
+}
+
+function Test-LoadLibrary([string]$Path) {
+    # Loading one of these dlls here is safe: Zydis.dll is a plain library, and EndpWrap.dll only
+    # patches the copy of rdpendp.dll in this process. It fails when something the dll needs
+    # (the Visual C++ runtime) is missing, which would also stop the program that loads it later.
+    Initialize-Native
     $h = [TermWrapSetup.Native]::LoadLibraryW($Path)
     if ($h -eq [IntPtr]::Zero) { return $false }
     [void][TermWrapSetup.Native]::FreeLibrary($h)
     return $true
 }
 
-function Find-Source {
-    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'ARM64' } else { 'x64' }
-    $candidates = @()
-    if ($Source) {
-        $candidates += [pscustomobject]@{ Dir = $Source; Zydis = (Join-Path $Source 'Zydis.dll') }
-    } else {
-        $parent = Split-Path $PSScriptRoot -Parent
-        foreach ($d in @($PSScriptRoot, (Join-Path $PSScriptRoot $arch), $parent, (Join-Path $parent $arch))) {
-            $candidates += [pscustomobject]@{ Dir = $d; Zydis = (Join-Path $d 'Zydis.dll') }
-        }
-        # Repo build output: the static build first (msbuild /p:StaticZydis=true, no Zydis.dll needed), then the default one
-        $static = Join-Path $parent "$arch\ReleaseStatic"
-        $candidates += [pscustomobject]@{ Dir = $static; Zydis = (Join-Path $static 'Zydis.dll') }
-        $candidates += [pscustomobject]@{ Dir = (Join-Path $parent "$arch\Release"); Zydis = (Join-Path $parent 'zydis\msvc\bin\ReleaseX64\Zydis.dll') }
+function Find-File([string]$Dir, [string]$Wrapper, [string]$Arch) {
+    # The names a release uses (TermWrap-x64.dll), a plain name when the file is for this
+    # architecture (TermWrap.dll), or a folder per architecture (x64\TermWrap.dll)
+    $want = $MachineOf[$Arch]
+    foreach ($p in @((Join-Path $Dir "$Wrapper-$Arch.dll"), (Join-Path $Dir "$Wrapper.dll"), (Join-Path (Join-Path $Dir $Arch) "$Wrapper.dll"))) {
+        if ((Test-Path -LiteralPath $p -PathType Leaf) -and (Get-PeMachine $p) -eq $want) { return $p }
     }
-    foreach ($c in $candidates) {
-        $tw = Join-Path $c.Dir 'TermWrap.dll'
-        if (Test-Path -LiteralPath $tw) {
-            $um = Join-Path $c.Dir 'UmWrap.dll'
-            return [pscustomobject]@{
-                Dir      = $c.Dir
-                TermWrap = $tw
-                Zydis    = $(if (Test-Path -LiteralPath $c.Zydis) { $c.Zydis } else { $null })
-                UmWrap   = $(if (Test-Path -LiteralPath $um) { $um } else { $null })
-                Arch     = $arch
-            }
-        }
-    }
-    throw "TermWrap.dll not found. Put this script next to the DLLs, or pass -Source <folder>. Looked in: $(($candidates | ForEach-Object { $_.Dir }) -join '; ')"
+    return $null
 }
 
-function Test-Source($Src, [bool]$UmWrap) {
-    # Everything that can be checked before touching the system
-    $want = if ($Src.Arch -eq 'ARM64') { 0xAA64 } else { 0x8664 }
-    $got = Get-PeMachine $Src.TermWrap
-    if ($got -ne $want) {
-        throw ("{0} is not a {1} build (machine type 0x{2:X4}). Use the DLLs for this Windows architecture." -f $Src.TermWrap, $Src.Arch, $got)
+function Get-SourceDirs([string]$Arch) {
+    if ($State.Source) { return @($State.Source) }
+    if (-not $ScriptDir) { return @() }
+    $dirs = @($ScriptDir)
+    # In the repository the script is in setup\: use the build output, the static build first
+    # (msbuild /p:StaticZydis=true, nothing else to install)
+    $repo = Split-Path $ScriptDir -Parent
+    if ($repo -and (Test-Path -LiteralPath (Join-Path $repo 'TermWrap.sln'))) {
+        $out = switch ($Arch) { 'x64' { @('x64') } 'arm64' { @('ARM64', 'ARM64EC') } default { @('') } }
+        foreach ($o in $out) {
+            foreach ($c in 'ReleaseStatic', 'Release') { $dirs += (Join-Path (Join-Path $repo $o) $c).TrimEnd('\') }
+        }
     }
+    return $dirs
+}
+
+function Find-Source {
+    # What there is to install for this Windows, or $null when there is no TermWrap dll for it
+    $arch = Get-OsArch
+    $dirs = @(Get-SourceDirs $arch | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
+    $src = [pscustomobject]@{ Arch = $arch; Dir = $null; TermWrap = $null; Zydis = $null; UmWrap = $null; EndpWrap = $null; EndpWrap32 = $null; Script = $null }
+    foreach ($d in $dirs) {
+        $src.TermWrap = Find-File $d 'TermWrap' $arch
+        if ($src.TermWrap) { $src.Dir = $d; break }
+    }
+    if (-not $src.TermWrap) { return $null }
+
+    # A default (not static) build needs Zydis.dll: next to the dll, or in the repository's Zydis output
+    $zydis = @(Join-Path (Split-Path $src.TermWrap -Parent) 'Zydis.dll')
+    if ($ScriptDir -and -not $State.Source) { $zydis += Join-Path (Split-Path $ScriptDir -Parent) $(if ($arch -eq 'x86') { 'zydis\msvc\bin\ReleaseX86\Zydis.dll' } else { 'zydis\msvc\bin\ReleaseX64\Zydis.dll' }) }
+    $src.Zydis = $zydis | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+
+    foreach ($d in $dirs) {
+        if (-not $src.UmWrap) { $src.UmWrap = Find-File $d 'UmWrap' $arch }
+        if (-not $src.EndpWrap) { $src.EndpWrap = Find-File $d 'EndpWrap' $arch }
+    }
+    # 32-bit programs on 64-bit Windows load the 32-bit EndpWrap
+    if ($arch -ne 'x86') {
+        foreach ($d in @($dirs) + @(Get-SourceDirs 'x86' | Where-Object { $_ -and (Test-Path -LiteralPath $_) })) {
+            if (-not $src.EndpWrap32) { $src.EndpWrap32 = Find-File $d 'EndpWrap' 'x86' }
+        }
+    }
+    $script = Join-Path $src.Dir $ScriptName
+    $src.Script = if (Test-Path -LiteralPath $script -PathType Leaf) { $script } else { $ScriptFile }
+    return $src
+}
+
+function Get-Release {
+    # Download the release zip, check it against its published SHA-256, unpack it. Returns the folder.
+    $base = if ($Tag) { "https://github.com/$ReleaseRepo/releases/download/$Tag" } else { "https://github.com/$ReleaseRepo/releases/latest/download" }
+    $dir = Join-Path $env:TEMP ('setupmenu-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $zip = Join-Path $dir $ReleaseZip
+    Write-Step "Downloading $base/$ReleaseZip"
+    $oldProgress = $ProgressPreference
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri "$base/$ReleaseZip" -OutFile $zip -UseBasicParsing
+        $sum = (Invoke-WebRequest -Uri "$base/$ReleaseZip.sha256" -UseBasicParsing).Content
+    } catch {
+        throw "Could not download $ReleaseZip from $base ($($_.Exception.Message)). Download the zip yourself, unpack it and run $ScriptName from that folder."
+    } finally {
+        $ProgressPreference = $oldProgress
+    }
+    if ($sum -is [byte[]]) { $sum = [Text.Encoding]::ASCII.GetString($sum) }
+    $want = (([string]$sum).Trim() -split '\s+')[0]
+    $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+    if ($want -notmatch '^[0-9A-Fa-f]{64}$' -or $got -ine $want) {
+        throw "The downloaded $ReleaseZip does not match its published SHA-256 (got $got). Nothing was installed."
+    }
+    Write-Ok "Downloaded, SHA-256 matches ($got)"
+    $out = Join-Path $dir 'files'
+    Expand-Archive -LiteralPath $zip -DestinationPath $out -Force
+    return $out
+}
+
+function Get-SourceOrRelease {
+    # The files next to the script (or in -Source); otherwise a release from the internet
+    $src = Find-Source
+    if ($src) { return $src }
+    $arch = Get-OsArch
+    if ($State.Source) {
+        $other = @(Get-ChildItem -LiteralPath $State.Source -Filter 'TermWrap*.dll' -File -ErrorAction SilentlyContinue | ForEach-Object {
+            $m = Get-PeMachine $_.FullName
+            $name = $MachineOf.Keys | Where-Object { $MachineOf[$_] -eq $m } | Select-Object -First 1
+            "$($_.Name) is a $(if ($name) { $name } else { '0x{0:X4}' -f $m }) build"
+        })
+        if ($other.Count) { throw "No TermWrap dll for this Windows ($arch) in $($State.Source): $($other -join '; ')." }
+        throw "TermWrap dll not found in $($State.Source). It needs TermWrap-$arch.dll or TermWrap.dll."
+    }
+    $State.Source = Get-Release
+    $src = Find-Source
+    if (-not $src) { throw "The release has no TermWrap dll for this Windows ($arch)." }
+    return $src
+}
+
+# ---------------------------------------------------------------------------------------------
+# Install
+# ---------------------------------------------------------------------------------------------
+function Get-Plan($Src) {
+    # Which of UmWrap and EndpWrap to install. They add camera/USB and audio recording
+    # redirection to the editions that lack them; elsewhere they are not needed.
+    $ed = Get-Edition
+    $auto = ($Extras -eq 'Auto' -and $ed.NeedsExtras)
+    $wantUm = [bool]$WithUmWrap -or $Extras -eq 'All' -or $auto
+    $wantEndp = [bool]$WithEndpWrap -or $Extras -eq 'All' -or $auto
+    $notes = @()
+
+    $um = $false
+    if ($wantUm) {
+        if ($Src.UmWrap) { $um = $true }
+        elseif ($WithUmWrap -or $Extras -eq 'All') { throw "UmWrap was asked for, but there is no UmWrap dll for $($Src.Arch) in $($Src.Dir)." }
+        else { $notes += "UmWrap (camera and USB redirection) is not installed: no UmWrap dll for $($Src.Arch) here." }
+    }
+
+    $endp = $false
+    if ($wantEndp) {
+        # Every program that uses remote audio loads EndpWrap, so it is only installed when it can
+        # be loaded everywhere: with nothing else to install, and with the 32-bit one beside it
+        $problem = $null
+        if (-not $Src.EndpWrap) { $problem = "no EndpWrap dll for $($Src.Arch) here" }
+        elseif (Test-NeedsZydis $Src.EndpWrap) { $problem = 'this EndpWrap needs Zydis.dll in the system folder; use the static build' }
+        elseif ($Src.Arch -ne 'x86' -and -not $Src.EndpWrap32) { $problem = 'the 32-bit EndpWrap dll, which 32-bit programs load, is not here' }
+        elseif ($Src.EndpWrap32 -and (Test-NeedsZydis $Src.EndpWrap32)) { $problem = 'the 32-bit EndpWrap needs Zydis.dll; use the static build' }
+        if (-not $problem) { $endp = $true }
+        elseif ($WithEndpWrap -or $Extras -eq 'All') { throw "EndpWrap was asked for, but $problem." }
+        else { $notes += "EndpWrap (audio recording redirection) is not installed: $problem." }
+    }
+    [pscustomobject]@{ UmWrap = $um; EndpWrap = $endp; Notes = $notes; Edition = $ed }
+}
+
+function Test-Source($Src) {
+    # Everything that can be checked before touching the system
     if (Test-NeedsZydis $Src.TermWrap) {
-        if (-not $Src.Zydis) { throw "This TermWrap.dll needs Zydis.dll, and it is not in $($Src.Dir)." }
+        if (-not $Src.Zydis) { throw "This TermWrap dll needs Zydis.dll, and it is not in $($Src.Dir)." }
         if (-not (Test-LoadLibrary $Src.Zydis)) {
             throw 'Zydis.dll cannot be loaded. Install the Visual C++ v14 Redistributable first: https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist'
         }
     }
-    if ($UmWrap) {
-        if (-not $Src.UmWrap) { throw "UmWrap.dll is not in $($Src.Dir)." }
-        $got = Get-PeMachine $Src.UmWrap
-        if ($got -ne $want) {
-            throw ("{0} is not a {1} build (machine type 0x{2:X4}). Use the DLLs for this Windows architecture." -f $Src.UmWrap, $Src.Arch, $got)
-        }
-    }
 }
 
-function Copy-EngineFiles($Src, [string]$Destination, [bool]$UmWrap) {
-    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-    Copy-Item -LiteralPath $Src.TermWrap -Destination $Destination -Force
-    if ($Src.Zydis) { Copy-Item -LiteralPath $Src.Zydis -Destination $Destination -Force }
-    if ($UmWrap) { Copy-Item -LiteralPath $Src.UmWrap -Destination $Destination -Force }
+function Copy-Staged($Src, $Plan, [string]$Stage) {
+    # A private copy under the names the files are installed with
+    New-Item -ItemType Directory -Force -Path $Stage | Out-Null
+    Copy-Item -LiteralPath $Src.TermWrap -Destination (Join-Path $Stage 'TermWrap.dll') -Force
+    if ($Src.Zydis -and (Test-NeedsZydis $Src.TermWrap)) { Copy-Item -LiteralPath $Src.Zydis -Destination (Join-Path $Stage 'Zydis.dll') -Force }
+    if ($Plan.UmWrap) { Copy-Item -LiteralPath $Src.UmWrap -Destination (Join-Path $Stage 'UmWrap.dll') -Force }
+    if ($Plan.EndpWrap) {
+        Copy-Item -LiteralPath $Src.EndpWrap -Destination (Join-Path $Stage 'EndpWrap.dll') -Force
+        if ($Src.EndpWrap32) { Copy-Item -LiteralPath $Src.EndpWrap32 -Destination (Join-Path $Stage 'EndpWrap32.dll') -Force }
+    }
+    if ($Src.Script) { Copy-Item -LiteralPath $Src.Script -Destination (Join-Path $Stage $ScriptName) -Force }
 }
 
 function Get-InstallProblem {
@@ -616,6 +822,7 @@ function Restore-Stock {
     try {
         Set-HookValue $TermSvcParams 'ServiceDll' $Stock.TermService
         Set-HookValue $UmRdpParams 'ServiceDll' $Stock.UmRdpService
+        Set-HookValue $RdpTcp 'AudioEnumeratorDll' $Stock.Audio 'String'
         Restart-TermService
         Write-Ok 'Back to stock. Remote Desktop works as it does without a wrapper (one session at a time).'
         return $true
@@ -626,32 +833,54 @@ function Restore-Stock {
     }
 }
 
-function Invoke-Install([bool]$UmWrap = $false) {
-    $src = Find-Source
-    Test-Source $src $UmWrap
-    Write-Step "Installing from $($src.Dir)"
+function Install-EndpWrap([string]$Stage) {
+    # Returns $true when EndpWrap is in place and Windows was told to use it
+    # (the leading comma keeps the pair together: without it PowerShell flattens the one-item list)
+    $pairs = @(, @((Join-Path $Stage 'EndpWrap.dll'), (Join-Path $Sys32 'EndpWrap.dll')))
+    $staged32 = Join-Path $Stage 'EndpWrap32.dll'
+    if (Test-Path -LiteralPath $staged32) { $pairs += , @($staged32, (Join-Path $SysWow 'EndpWrap.dll')) }
+    try {
+        foreach ($p in $pairs) { Copy-Item -LiteralPath $p[0] -Destination $p[1] -Force }
+        # Only point Windows at it when it loads: a dll that does not load would leave every
+        # program without remote audio
+        if (-not (Test-LoadLibrary (Join-Path $Sys32 'EndpWrap.dll'))) { throw 'EndpWrap.dll did not load.' }
+        Set-HookValue $RdpTcp 'AudioEnumeratorDll' 'EndpWrap.dll' 'String'
+        return $true
+    } catch {
+        Write-Bad "EndpWrap was not installed: $($_.Exception.Message) Audio recording redirection stays as Windows has it."
+        Set-HookValue $RdpTcp 'AudioEnumeratorDll' $Stock.Audio 'String'
+        foreach ($p in $pairs) { Remove-Item -LiteralPath $p[1] -Force -ErrorAction SilentlyContinue }
+        return $false
+    }
+}
+
+function Invoke-Install {
+    $src = Get-SourceOrRelease
+    $plan = Get-Plan $src
+    Test-Source $src
+    Write-Step "Installing from $($src.Dir) ($($src.Arch))"
+    foreach ($n in $plan.Notes) { Write-Bad $n }
 
     # Work from a private copy: the source may sit inside a folder that Clean removes
     $stage = Join-Path $env:TEMP ('termwrap-setup-' + [guid]::NewGuid().ToString('N'))
-    Copy-EngineFiles $src $stage $UmWrap
-    $staged = [pscustomobject]@{
-        TermWrap = (Join-Path $stage 'TermWrap.dll')
-        Zydis    = $(if ($src.Zydis) { Join-Path $stage 'Zydis.dll' } else { $null })
-        UmWrap   = $(if ($UmWrap) { Join-Path $stage 'UmWrap.dll' } else { $null })
-    }
+    Copy-Staged $src $plan $stage
 
-    $script:InstallOk = $false
+    $State.InstallOk = $false
     $ok = $false
     try {
         Invoke-Clean
         Write-Step "Copying files to $InstallDir"
-        Copy-EngineFiles $staged $InstallDir $UmWrap
+        New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+        foreach ($f in 'TermWrap.dll', 'Zydis.dll', 'UmWrap.dll', $ScriptName) {
+            $from = Join-Path $stage $f
+            if (Test-Path -LiteralPath $from) { Copy-Item -LiteralPath $from -Destination $InstallDir -Force }
+        }
         try {
             Register-EventSource
             Set-HookValue $TermSvcParams 'ServiceDll' (ConvertTo-RegPath $InstallDll)
-            if ($UmWrap) { Set-HookValue $UmRdpParams 'ServiceDll' (ConvertTo-RegPath $UmWrapDll) }
+            if ($plan.UmWrap) { Set-HookValue $UmRdpParams 'ServiceDll' (ConvertTo-RegPath $UmWrapDll) }
             Restart-TermService
-            if ($UmWrap) { Restart-UmRdpService }
+            if ($plan.UmWrap) { Restart-UmRdpService }
             $problem = Get-InstallProblem
             if ($problem) { throw $problem }
             $ok = $true
@@ -660,47 +889,50 @@ function Invoke-Install([bool]$UmWrap = $false) {
             [void](Restore-Stock)
             Write-Bad "The files stay in $InstallDir so the failure can be looked at. Windows' System event log may say more."
         }
+        if ($ok) {
+            Write-Ok "$ProductName is installed and Remote Desktop is up."
+            # What the engine itself says about this termsrv.dll
+            $rep = Get-LastReport
+            if ($rep -and $rep.Current) {
+                if ($rep.Id -eq 1) { Write-Ok "Engine report: $($rep.Summary)" }
+                else {
+                    Write-Bad "Engine report: $($rep.Summary)"
+                    ($rep.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Bad "  $_" }
+                }
+            }
+            if ($plan.UmWrap) {
+                Write-Ok 'UmWrap is installed (camera and USB redirection). USB redirection also needs the group policy settings from the README.'
+                $um = Get-UmWrapReport
+                if ($um -and $um.Current) {
+                    if ($um.Id -eq 11) { Write-Ok "UmWrap report: $($um.Summary)" }
+                    else {
+                        Write-Bad "UmWrap report: $($um.Summary)"
+                        ($um.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Bad "  $_" }
+                    }
+                }
+            }
+            if ($plan.EndpWrap -and (Install-EndpWrap $stage)) {
+                Write-Ok 'EndpWrap is installed (audio recording redirection). It applies to new Remote Desktop sessions.'
+            }
+        }
     } finally {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     }
-    if ($ok) {
-        Write-Ok "$ProductName is installed and Remote Desktop is up."
-        # What the engine itself says about this termsrv.dll
-        $rep = Get-LastReport
-        if ($rep -and $rep.Current) {
-            if ($rep.Id -eq 1) { Write-Ok "Engine report: $($rep.Summary)" }
-            else {
-                Write-Bad "Engine report: $($rep.Summary)"
-                ($rep.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Bad "  $_" }
-            }
-        }
-        if ($UmWrap) {
-            Write-Ok 'UmWrap is installed. USB redirection also needs the group policy settings from the README.'
-            $um = Get-UmWrapReport
-            if ($um -and $um.Current) {
-                if ($um.Id -eq 11) { Write-Ok "UmWrap report: $($um.Summary)" }
-                else {
-                    Write-Bad "UmWrap report: $($um.Summary)"
-                    ($um.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Bad "  $_" }
-                }
-            }
-        }
-    }
     # Not returned: native tools called on the way (reg, sfc) write to the output stream
-    $script:InstallOk = $ok
+    $State.InstallOk = $ok
 }
 
 # ---------------------------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------------------------
 $Settings = @(
-    [pscustomobject]@{ Label = 'Remote Desktop'; Key = $TsKey; Name = 'fDenyTSConnections'; On = 0; Off = 1; Default = 1
+    [pscustomobject]@{ Label = 'Remote Desktop'; Short = 'Remote Desktop'; Key = $TsKey; Name = 'fDenyTSConnections'; On = 0; Off = 1; Default = 1
         Help = 'Allow Remote Desktop connections to this computer.' }
-    [pscustomobject]@{ Label = 'One session per user'; Key = $TsKey; Name = 'fSingleSessionPerUser'; On = 1; Off = 0; Default = 1
+    [pscustomobject]@{ Label = 'One session per user'; Short = 'one session per user'; Key = $TsKey; Name = 'fSingleSessionPerUser'; On = 1; Off = 0; Default = 1
         Help = 'ON: signing in again takes over your existing session. OFF: the same account can have several sessions.' }
-    [pscustomobject]@{ Label = 'Network Level Authentication'; Key = $RdpTcp; Name = 'UserAuthentication'; On = 1; Off = 0; Default = 1
+    [pscustomobject]@{ Label = 'Network Level Authentication'; Short = 'NLA'; Key = $RdpTcp; Name = 'UserAuthentication'; On = 1; Off = 0; Default = 1
         Help = 'Require sign-in before the session starts. Keep it ON unless an old client cannot connect.' }
-    [pscustomobject]@{ Label = 'Device redirection (PnP, cameras)'; Key = $RdpTcp; Name = 'fDisablePNPRedir'; On = 0; Off = 1; Default = 0
+    [pscustomobject]@{ Label = 'Device redirection (PnP, cameras)'; Short = 'device redirection'; Key = $RdpTcp; Name = 'fDisablePNPRedir'; On = 0; Off = 1; Default = 0
         Help = 'Lets TermWrap enable Plug and Play device redirection. Needs a service restart to change.' }
 )
 
@@ -773,23 +1005,31 @@ function Wait-Enter { [void](Read-Host 'Press Enter to go back to the menu') }
 
 function Invoke-InstallFromMenu {
     $src = Find-Source
-    $um = [bool]$WithUmWrap
-    $ed = Get-Edition
-    if (-not $um -and $ed.NeedsUmWrap -and $src.UmWrap) {
-        Write-Host ''
-        Write-Host "This is $($ed.Name). UmWrap adds camera and USB redirection, which this edition lacks."
-        $um = ((Read-Host 'Install UmWrap too? [y/N]') -match '^[yY]')
+    Write-Host ''
+    if ($src) {
+        $plan = Get-Plan $src
+        Test-Source $src
+        Write-Host "  Windows  : $($plan.Edition.Name), $($src.Arch)"
+        Write-Host "  From     : $($src.Dir)"
+        $what = @('TermWrap (the engine)')
+        if ($plan.UmWrap) { $what += 'UmWrap (camera and USB redirection)' }
+        if ($plan.EndpWrap) { $what += 'EndpWrap (audio recording redirection)' }
+        Write-Host "  Installs : $($what -join ', ')"
+        if ($plan.Edition.NeedsExtras) { Write-Host '             UmWrap and EndpWrap add what this edition of Windows leaves out.' }
+        foreach ($n in $plan.Notes) { Write-Bad $n }
+    } else {
+        Write-Host "  There are no dlls next to this script, so the newest release will be downloaded from"
+        Write-Host "  https://github.com/$ReleaseRepo/releases and checked against its SHA-256."
     }
-    Test-Source $src $um
     if (-not (Confirm-Restart 'Installing')) { Write-Host 'Nothing changed.'; return }
-    Invoke-Install $um
+    Invoke-Install
 }
 
 function Show-Menu {
     while ($true) {
         try { Clear-Host } catch { }
         Write-Host ''
-        Write-Host "  $ProductName setup"
+        Write-Host "  $ProductName setup$(if ($ReleaseTag) { "  ($ReleaseTag)" })"
         Write-Host "  $CreditLine"
         Write-Host '  ------------------------------------------------------------------'
         try { Show-Summary } catch { Write-Bad $_.Exception.Message }
@@ -823,37 +1063,63 @@ function Show-Menu {
 # ---------------------------------------------------------------------------------------------
 # Entry point (skipped when the script is dot-sourced, e.g. by a test)
 # ---------------------------------------------------------------------------------------------
+function Get-RelaunchArguments {
+    # This run's arguments again, for the elevated copy. Values go in single quotes: the batch
+    # part hands the whole line to PowerShell inside double quotes.
+    $a = @('-Action', $Action, '-Extras', $Extras)
+    if ($WithUmWrap) { $a += '-WithUmWrap' }
+    if ($WithEndpWrap) { $a += '-WithEndpWrap' }
+    foreach ($p in @(@('-Source', $Source), @('-Tag', $Tag))) {
+        if ($p[1]) { $a += @($p[0], ("'" + ([string]$p[1]).Replace("'", "''") + "'")) }
+    }
+    return $a -join ' '
+}
+
+function Invoke-Main {
+    # The result goes into $State.ExitCode, not the output: native tools called on the way write there
+    $State.ExitCode = 1
+    if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+        Write-Bad 'This is a 32-bit PowerShell on 64-bit Windows. Run it from the 64-bit PowerShell, or start SetupMenu.cmd, which picks the right one.'
+        return
+    }
+    if (-not (Test-Admin)) {
+        if (-not $Interactive) {
+            Write-Bad 'Run this from an elevated prompt (Run as administrator).'
+            return
+        }
+        # Ask for administrator rights and continue in the new window. With no file to start
+        # (the text was piped to iex), the release is downloaded first and its copy is started.
+        $file = $ScriptFile
+        try {
+            if (-not $file) {
+                $file = Join-Path (Get-Release) $ScriptName
+                if (-not (Test-Path -LiteralPath $file)) { throw "The release has no $ScriptName." }
+            }
+            Start-Process -FilePath $env:ComSpec -Verb RunAs -ArgumentList ('/c ""{0}" {1}"' -f $file, (Get-RelaunchArguments)) | Out-Null
+            $State.ExitCode = 0
+        } catch {
+            Write-Bad "Administrator rights are needed and were not given, or the script could not be started: $($_.Exception.Message)"
+        }
+        return
+    }
+
+    $State.ExitCode = 0
+    try {
+        switch ($Action) {
+            'Menu'      { Show-Menu }
+            'Settings'  { Show-SettingsMenu }
+            'Status'    { Show-Status }
+            'Install'   { Invoke-Install; if (-not $State.InstallOk) { $State.ExitCode = 1 }; Show-Status }
+            default     { Invoke-Clean; Show-Status }   # Uninstall / Clean
+        }
+    } catch {
+        Write-Bad $_.Exception.Message
+        $State.ExitCode = 1
+    }
+}
+
 if ($MyInvocation.InvocationName -eq '.') { return }
 
-if (-not [Environment]::Is64BitOperatingSystem -or -not [Environment]::Is64BitProcess) {
-    Write-Bad 'This script needs 64-bit Windows and 64-bit PowerShell. On 32-bit Windows use the .reg files from the release.'
-    exit 1
-}
-if (-not (Test-Admin)) {
-    if ($Interactive) {
-        # Ask for administrator rights and continue in the new window
-        $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Action', $Action,
-                     '-ProductName', "`"$ProductName`"", '-InstallDir', "`"$InstallDir`"", '-DataDir', "`"$DataDir`"")
-        if ($Source) { $argList += @('-Source', "`"$Source`"") }
-        if ($WithUmWrap) { $argList += '-WithUmWrap' }
-        try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList | Out-Null; exit 0 }
-        catch { Write-Bad 'Administrator rights are needed and were not given.'; exit 1 }
-    }
-    Write-Bad 'Run this from an elevated PowerShell (Run as administrator).'
-    exit 1
-}
-
-$exit = 0
-try {
-    switch ($Action) {
-        'Menu'      { Show-Menu }
-        'Settings'  { Show-SettingsMenu }
-        'Status'    { Show-Status }
-        'Install'   { Invoke-Install ([bool]$WithUmWrap); if (-not $script:InstallOk) { $exit = 1 }; Show-Status }
-        default     { Invoke-Clean; Show-Status }   # Uninstall / Clean
-    }
-} catch {
-    Write-Bad $_.Exception.Message
-    $exit = 1
-}
-exit $exit
+Invoke-Main
+# Started from the file: hand the result to cmd. Piped to iex: leave the PowerShell window open.
+if ($ScriptFile) { exit $State.ExitCode }
