@@ -69,6 +69,10 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Patch-Regression.ps1
 
+      - name: Live install in the real Remote Desktop service (x64, static build)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -Source x64\ReleaseStatic -IUnderstand
+
       - name: Collect the build
         shell: pwsh
         run: |
@@ -106,6 +110,10 @@ jobs:
       - name: Run the ARM64 search on this machine's termsrv.dll
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Arm64-Check.ps1
+
+      - name: Live install in the real Remote Desktop service (ARM64)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -Source ARM64\Release -IUnderstand
 
       - uses: actions/upload-artifact@v4
         with:
