@@ -68,6 +68,26 @@ $r = Invoke-PatchDiff (Join-Path $env:SystemRoot 'System32\mstscax.dll')
 $r.Lines | Where-Object { $_ -match 'report|region' } | ForEach-Object { "    $_" }
 if ($r.ExitCode -ne 0 -or $r.Regions -ne 0) { $failed++; "  FAIL exit $($r.ExitCode), $($r.Regions) regions" } else { '  ok   nothing patched' }
 
+# UmWrap: the same kind of check for umrdp.dll (two policy checks become "allowed")
+"`numrdp.dll (UmWrap for ARM64)"
+$umExe = Join-Path $out 'patchdiff_UmWrapARM64.exe'
+$umCmd = "`"$devcmd`" -arch=arm64 -host_arch=arm64 >nul 2>nul && cl.exe /nologo /O2 /MD /EHsc /std:c++17 /DNDEBUG `"$($src[0])`" `"$Repo\UmWrapARM64\PatchARM64.cpp`" `"/Fo$out/um_`" `"/Fe$umExe`" /link advapi32.lib"
+$prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+$umLog = cmd /c $umCmd 2>&1
+$umCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($umCode -ne 0 -or -not (Test-Path $umExe)) { $failed++; $umLog | ForEach-Object { "    $_" }; '  FAIL patchdiff for UmWrapARM64 did not build' }
+else {
+    $exe = $umExe
+    $umrdp = Join-Path $env:SystemRoot 'System32\umrdp.dll'
+    $r = Invoke-PatchDiff $umrdp
+    $r.Lines | ForEach-Object { "    $_" }
+    if ($r.ExitCode -ne 0 -or $r.Regions -ne 2) { $failed++; "  FAIL umrdp.dll $((Get-Item $umrdp).VersionInfo.FileVersionRaw): exit $($r.ExitCode), $($r.Regions) regions (2 expected)" }
+    else { "  ok   umrdp.dll $((Get-Item $umrdp).VersionInfo.FileVersionRaw): 2 regions" }
+    $r = Invoke-PatchDiff (Join-Path $env:SystemRoot 'System32\mstscax.dll')
+    if ($r.ExitCode -ne 0 -or $r.Regions -ne 0) { $failed++; "  FAIL UmWrap on mstscax.dll: exit $($r.ExitCode), $($r.Regions) regions" } else { '  ok   UmWrap on mstscax.dll: nothing patched' }
+}
+
 if ($failed) { "`n$failed check(s) FAILED"; exit 1 }
 "`nAll checks passed"
 exit 0
