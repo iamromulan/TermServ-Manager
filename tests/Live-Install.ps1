@@ -13,10 +13,13 @@
 param(
     [Parameter(Mandatory)][string]$Source,
     [switch]$IUnderstand,
-    [string]$Repo = (Split-Path $PSScriptRoot -Parent)
+    [string]$Repo
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
+# Not as a parameter default: with a mandatory parameter the script is "advanced", and Windows
+# PowerShell 5.1 has no $PSScriptRoot yet when it evaluates the defaults
+if (-not $Repo) { $Repo = Split-Path $PSScriptRoot -Parent }
 if (-not $IUnderstand) { throw 'This restarts the Remote Desktop service. Pass -IUnderstand on a throwaway machine.' }
 $failed = 0
 function Fail([string]$m) { $script:failed++; Write-Host "  FAIL $m" }
