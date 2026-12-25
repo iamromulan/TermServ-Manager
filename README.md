@@ -20,10 +20,10 @@ Does the engine find its patches in current Windows builds? A scheduled job chec
 Details per build: [COMPATIBILITY.md](COMPATIBILITY.md). This table is updated by a scheduled check; "found" means the patch search succeeded on that build's `termsrv.dll`, not that it was tested live.
 <!-- compatibility:end -->
 
-The table above is for 64-bit (x64) Windows, which is what the setup menu installs on. The engine is also built and tested for two other architectures:
+The table above is for 64-bit (x64) Windows. The engine, UmWrap and EndpWrap are also built and tested for two other architectures:
 
-- **32-bit Windows 10**: the engine is run as 32-bit code against real 32-bit `termsrv.dll` files on every push. All six patches are found on both builds tested: 10.0.19041.1005 (the 2004 to 22H2 family) and 10.0.17763.134 (1809, which LTSC 2019 uses). Neither has been run on a live 32-bit system. The setup menu does not support 32-bit Windows.
-- **ARM64**: built and run on a Windows 11 ARM machine on every push. All six patches are found on the two builds tested (10.0.26100.10248 and 10.0.26100.9549). The DLL has not been installed on a live ARM64 system.
+- **32-bit Windows 10**: all three are run as 32-bit code against real 32-bit files from Microsoft on every push (1809, which LTSC 2019 uses, and the 2004 to 22H2 family). Every patch is found. None of them has been run on a live 32-bit system, and the setup menu does not install on 32-bit Windows yet.
+- **ARM64**: built and run on a Windows 11 ARM machine on every push. There the engine and UmWrap are installed into the real services and report every patch as applied, and EndpWrap is loaded into an ARM64 and an x64 application. All six engine patches are found on Windows 10 ARM (19041) and on Windows 11 21H2, 22H2/23H2 and 24H2.
 
 ## Install
 
@@ -62,7 +62,7 @@ powershell -ExecutionPolicy Bypass -File setup\TermServ-Setup.ps1 -Action Uninst
 
 Good to know:
 
-- 64-bit Windows 10 and 11 only (x64; ARM64 is experimental).
+- The setup menu installs on 64-bit Windows 10 and 11 (x64 and ARM64). 32-bit Windows 10 is built and tested, but the menu does not install on it yet.
 - After a Windows update, run option 1. The "Engine report" line says whether every patch was still found in the new `termsrv.dll`; the same report is in Event Viewer under Windows Logs, Application, source `TermWrap`.
 - Antivirus products sometimes flag Remote Desktop wrappers. If one removes `TermWrap.dll`, the Remote Desktop service cannot start: sign in at the console and run Uninstall to get stock Remote Desktop back.
 - Using more than one session at a time on Windows 10 or 11 is outside Microsoft's licence terms. That is your decision to make.
@@ -73,13 +73,13 @@ Good to know:
 
 Working today:
 
-- **The engine**: TermWrap's runtime patch search in `termsrv.dll`, with UmWrap (camera and USB redirection) and EndpWrap (audio recording redirection) for Home and Server editions.
+- **The engine**: TermWrap's runtime patch search in `termsrv.dll`, with UmWrap (camera and USB redirection) and EndpWrap (audio recording redirection) for Home and Server editions. All three exist for x64, 32-bit and ARM64 Windows.
 - **Failing safely**: a missing pattern, a fault while patching or running out of memory leaves Remote Desktop running as stock Windows instead of crashing it.
 - **A setup menu**: install, repair, settings and uninstall from one numbered menu. Every install starts from stock, and a failed install goes back to stock by itself.
 - **A static build**: one DLL with Zydis and the C runtime built in, so there is no `Zydis.dll` and no Visual C++ Redistributable to install.
 - **Patches that do not depend on the compiler's choice of registers**: where a Windows update makes the compiler pick different registers, the engine builds the change for them instead of giving up.
-- **A report of what it did**: every time the Remote Desktop service starts, the engine writes to the Windows Event Log which patches it applied, and for any it missed, why. The setup menu shows the same report.
-- **Automatic checks**: every push is built four ways and tested, and a scheduled job checks current Windows builds (see [Compatibility](#compatibility)).
+- **A report of what it did**: every time the Remote Desktop service starts, the engine writes to the Windows Event Log which patches it applied, and for any it missed, why. UmWrap does the same when its service starts. EndpWrap, which runs inside every application that uses audio, writes only when its patch failed. The setup menu shows the engine's and UmWrap's reports.
+- **Automatic checks**: every push is built for x64, 32-bit and ARM64 and tested against 50 pinned builds of the Windows files it patches, and a scheduled job checks current Windows builds (see [Compatibility](#compatibility)).
 
 Planned, roughly in this order:
 
@@ -133,16 +133,16 @@ The setup menu uses the static build when it exists, and the normal one otherwis
 | Path | What it is |
 |---|---|
 | `TermWrap/` | The main wrapper DLL loaded by TermService (x86/x64). It finds and applies the `termsrv.dll` patches at runtime. |
-| `TermWrapARM64/` | Experimental ARM64 build of the wrapper. |
-| `UmWrap/` | Wrapper for `UmRdpService` that turns on camera and USB redirection on Home and Server editions (x64). |
-| `EndpWrap/` | Wrapper for `rdpendp.dll` that turns on audio recording redirection on Home and Server editions. |
+| `TermWrapARM64/` | The same wrapper for ARM64. |
+| `UmWrap/`, `UmWrapARM64/` | Wrapper for `UmRdpService` that turns on camera and USB redirection on Home and Server editions (x86/x64, and ARM64). |
+| `EndpWrap/`, `EndpWrapARM64/` | Wrapper for `rdpendp.dll` that turns on audio recording redirection on Home and Server editions (x86/x64, and ARM64). The ARM64 one is a single ARM64X file that loads into both ARM64 and x64 applications. |
 | `TermWrapTest/`, `UmWrapTest/` | Test harnesses. |
 | `zydis/` | [Zydis](https://github.com/zyantific/zydis) disassembler (git submodule). |
 | `setup/` | The setup menu: `TermServ-Setup.cmd` and `.ps1` (TermServ Manager's names), on top of `TermWrap-Setup.ps1` (the script shared with upstream TermWrap). |
-| `tests/` | `Setup-Tests.ps1` (setup script, with the registry and service calls mocked), `Patch-Regression.ps1` (patched bytes against the known builds listed in `tests/corpus`) and `Matcher-Tests.cpp` (about 2,000 generated code shapes for the register-independent patches). Both are safe to run anywhere. |
+| `tests/` | `Setup-Tests.ps1` (setup script, with the registry and service calls mocked), `Patch-Regression.ps1` (patched bytes against the known builds listed in `tests/corpus`, for all three wrappers and architectures), `Matcher-Tests.cpp` (about 2,000 generated code shapes for the register-independent patches) and `Load-Check.ps1` (the built EndpWrap loaded into 64-bit and 32-bit processes). These are safe to run anywhere. `Arm64-Check.ps1` is the same for an ARM64 machine. `Live-Install.ps1` installs into the real Remote Desktop service and is for throwaway machines only. |
 | `Static.props` | Settings for the optional static build. |
 | `tools/Compatibility/` | The scheduled compatibility check that writes `COMPATIBILITY.md` and the table above. |
-| `tools/PatchCheck/` | `patchdiff`: shows exactly which bytes a wrapper changes in a DLL, without touching the running system. |
+| `tools/PatchCheck/` | `patchdiff`: shows exactly which bytes a wrapper changes in a DLL, without touching the running system. `loaddiff`: loads a built wrapper into a real process and shows what it changed there. |
 
 ## Credits
 

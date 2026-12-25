@@ -1,5 +1,5 @@
 {
-    "about":  "Known termsrv.dll builds and where TermWrap patches them. The binaries are not in git: the test downloads each one from Microsofts symbol server (msdl.microsoft.com), where the key is \u003cTimeDateStamp, 8 hex digits upper case\u003e\u003cSizeOfImage, hex lower case\u003e, and checks its SHA-256. \regions are the changed byte ranges as RVA:length. Every build listed here has all six patches applied, except where notApplied names the ones the engine is known not to find. x86 builds are run as 32-bit code.",
+    "about":  "Known builds of termsrv.dll (TermWrap), umrdp.dll (UmWrap) and rdpendp.dll (EndpWrap), and where each wrapper patches them. The binaries are not in git: the test downloads each one from Microsofts symbol server (msdl.microsoft.com), where the key is \u003cTimeDateStamp, 8 hex digits upper case\u003e\u003cSizeOfImage, hex lower case\u003e, and checks its SHA-256. \regions are the changed byte ranges as RVA:length. Every termsrv.dll listed here has all six patches applied, except where notApplied names the ones the engine is known not to find. x86 builds are run as 32-bit code. arm64 builds are run twice: by tests\\Patch-Regression.ps1 with the ARM64 search built as x64 code, and natively by tests\\Arm64-Check.ps1 on an ARM64 machine.",
     "builds":  [
                    {
                        "version":  "10.0.19041.5678",
@@ -321,6 +321,486 @@
                                        "0xCF938:1",
                                        "0xCF93C:1",
                                        "0xCF944:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.17763.737",
+                       "arch":  "x86",
+                       "file":  "umrdp.dll",
+                       "key":  "33A64E6C54000",
+                       "sha256":  "BF3E497706BD7C88660AF10EE6AEE8B24C571DCDFE8C027FE23334269D95BA7F",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x0B6DC:5",
+                                       "0x0B73B:5"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.17763.10366",
+                       "arch":  "x86",
+                       "file":  "umrdp.dll",
+                       "key":  "BCF21B7E54000",
+                       "sha256":  "64C648E306381176DE09C3A74B5104FC0329E3B56EECA7AF9ED38351B3B572D5",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x0B6DC:5",
+                                       "0x0B73B:5"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.19041.1005",
+                       "arch":  "x86",
+                       "file":  "umrdp.dll",
+                       "key":  "59CFC9C955000",
+                       "sha256":  "FA2F2D4099CD3F4FCD7D450B5439DB0FD80D8D0E18727421D19B50D0904C01EC",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x09DE7:5",
+                                       "0x09E81:5"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.19041.7664",
+                       "arch":  "x86",
+                       "file":  "umrdp.dll",
+                       "key":  "AC578C4B5e000",
+                       "sha256":  "7F8D4CC8608A5FB3825222CC9821E43C8A853576E410955DE7F32C320B70056C",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x0A547:5",
+                                       "0x0A5E1:5"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.17763.9623",
+                       "arch":  "x64",
+                       "file":  "umrdp.dll",
+                       "key":  "C98220A367000",
+                       "sha256":  "BA543896728AA60A5FC9F366E572A9750D327F1ECEFE3F6D0CE48FBD2F6C8BC8",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x0A358:3",
+                                       "0x0A3A1:3"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.19041.7940",
+                       "arch":  "x64",
+                       "file":  "umrdp.dll",
+                       "key":  "F574E4DA70000",
+                       "sha256":  "459CCE45BCBCB5EADB7EB1CCFA58C14FB0193093AF68810A7F0B1B6635973901",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x11B49:3",
+                                       "0x11B92:3"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22000.2836",
+                       "arch":  "x64",
+                       "file":  "umrdp.dll",
+                       "key":  "C55D27876b000",
+                       "sha256":  "3EDAC7DC8A940FAEF6C1BB3D6F073B9A29858E8A433035E9DB5F9FE3EAC81CB4",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x0B104:3",
+                                       "0x0B157:3"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22621.7208",
+                       "arch":  "x64",
+                       "file":  "umrdp.dll",
+                       "key":  "EBFC1A8A71000",
+                       "sha256":  "4877A035790AC26E3D35EA0739E022F16E328C1071CB9079F1D831BF926180F4",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x0E264:3",
+                                       "0x0E2B7:3"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.10248",
+                       "arch":  "x64",
+                       "file":  "umrdp.dll",
+                       "key":  "F7847E3373000",
+                       "sha256":  "B6A64A8EE8B0725871A411962C7C7933D148FA4588886CC89F98FDBC933DCD4A",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x0E931:3",
+                                       "0x0E979:3"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.28000.3779",
+                       "arch":  "x64",
+                       "file":  "umrdp.dll",
+                       "key":  "35A432726f000",
+                       "sha256":  "F78758739C547C55981A2A547AB3230ECFEB956B6727ACC6CF34FBB21FBDA147",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x0F12A:3",
+                                       "0x0F172:3"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.17763.6763",
+                       "arch":  "x64",
+                       "file":  "rdpendp.dll",
+                       "key":  "FEAC969B4b000",
+                       "sha256":  "8170754F2B27E8E4262C274774B05A8D7323A0319FFF07FC26F494D0D93E2DD4",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x22530:6"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.19041.7811",
+                       "arch":  "x64",
+                       "file":  "rdpendp.dll",
+                       "key":  "791F621656000",
+                       "sha256":  "CAD4D5949E7264FFCD2A74F96A0F1424A4FF17B0752F0F9FA426B49192F6AB11",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x2ADE4:6"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22000.3197",
+                       "arch":  "x64",
+                       "file":  "rdpendp.dll",
+                       "key":  "0B4CF78C50000",
+                       "sha256":  "9D79EA28A40B9DAC4D6930BBF0D9FAB2E91FB6265293C6D838A2880A805EDADF",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x24768:6"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22621.7079",
+                       "arch":  "x64",
+                       "file":  "rdpendp.dll",
+                       "key":  "57F3321F52000",
+                       "sha256":  "C84C454F1C961CF2B6BDFDDBD52862F93644EA0BB4105DD3779B0D17BE7241D3",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x25440:6"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.10248",
+                       "arch":  "x64",
+                       "file":  "rdpendp.dll",
+                       "key":  "5B772F9C5a000",
+                       "sha256":  "5915E51E691D6A88F5812F6D152437778E84DE24FA0AFA5C51EFA517B8CD6CAC",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x2B004:6"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.28000.1516",
+                       "arch":  "x64",
+                       "file":  "rdpendp.dll",
+                       "key":  "8873FDB956000",
+                       "sha256":  "EE3F377A8EC05AF6890D582F5E6A3A7C87E9C538E9DA27F8CA86C52FC144B7DA",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x275F4:6"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.19041.7811",
+                       "arch":  "x86",
+                       "file":  "rdpendp.dll",
+                       "key":  "7139251649000",
+                       "sha256":  "10E840E0AFE7227D6F2C14B79F7CDF9028D2F6B3FE3971C1DE17D4E85E15BDC9",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x2ABF1:6"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22000.708",
+                       "arch":  "x86",
+                       "file":  "rdpendp.dll",
+                       "key":  "B51291B943000",
+                       "sha256":  "378E8839D670047409CB1E7EBEFCC19C99E875E73596DBE6C5C6F8E2944E2752",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x2539E:6"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22621.6929",
+                       "arch":  "x86",
+                       "file":  "rdpendp.dll",
+                       "key":  "9397980146000",
+                       "sha256":  "E6BD2244018FA8E6667E4AB4CC928AB4C497A782E08F8FCC1D3713A7B9D82F38",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x25E1E:6"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.9818",
+                       "arch":  "x86",
+                       "file":  "rdpendp.dll",
+                       "key":  "06D800364e000",
+                       "sha256":  "2EDCE225F097B1085B50185544961F62E04928C91FEBEF3E88720E56B85A733B",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x2A935:6"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.28000.3086",
+                       "arch":  "x86",
+                       "file":  "rdpendp.dll",
+                       "key":  "C31549F44e000",
+                       "sha256":  "2BA3844A4BB90E980ED2DE23A9C4876E29ACAC070EEBD88132D9A010BF619FB2",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x2A976:6"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.19041.5486",
+                       "arch":  "arm64",
+                       "file":  "termsrv.dll",
+                       "key":  "1FB21363156000",
+                       "sha256":  "7BD20E232FA09599EEBF24806E00CFB64C8C9ECCEB74B63FA4EE08AD9EB37311",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x1089D:3",
+                                       "0x205A4:7",
+                                       "0x205AC:8",
+                                       "0x28290:8",
+                                       "0xB5FE4:2",
+                                       "0xB5FE7:1",
+                                       "0xBD088:4",
+                                       "0xBD090:4",
+                                       "0x13ECDC:1",
+                                       "0x13ECE0:1",
+                                       "0x13ECEC:1",
+                                       "0x13ECF4:1",
+                                       "0x13ECF8:1",
+                                       "0x13ED00:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22000.1042",
+                       "arch":  "arm64",
+                       "file":  "termsrv.dll",
+                       "key":  "5FA088C9263000",
+                       "sha256":  "A15B38591E05D45BF8D7B1142038FE3AE3769553A91B3B07D67A960DFCFECF1B",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x18028:7",
+                                       "0x18030:8",
+                                       "0x199DC:4",
+                                       "0x1E9F0:8",
+                                       "0xB95D8:2",
+                                       "0xB95DB:1",
+                                       "0x174B44:4",
+                                       "0x174B4C:4",
+                                       "0x23E8B0:1",
+                                       "0x23E8BC:1",
+                                       "0x23E8C0:1",
+                                       "0x23E8C8:1",
+                                       "0x23E8D4:1",
+                                       "0x23E8D8:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22621.6493",
+                       "arch":  "arm64",
+                       "file":  "termsrv.dll",
+                       "key":  "A027998528a000",
+                       "sha256":  "45C046CCDD97A669F319198B62B2AAFD9E7F2C3CDAFFB4AE610BCDB709958B57",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x0DD6C:4",
+                                       "0x0F378:16",
+                                       "0x2C508:8",
+                                       "0xC2B5C:2",
+                                       "0xC2B5F:1",
+                                       "0x18F924:4",
+                                       "0x18F92C:4",
+                                       "0x2639F4:1",
+                                       "0x263A00:1",
+                                       "0x263A04:1",
+                                       "0x263A0C:1",
+                                       "0x263A18:1",
+                                       "0x263A1C:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.1591",
+                       "arch":  "arm64",
+                       "file":  "termsrv.dll",
+                       "key":  "B52016F321b000",
+                       "sha256":  "A619663EC0C8731F71DB5D82CE3E1B3457196162F01995B326F711FD8931C5B8",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x1D388:8",
+                                       "0x76AEC:2",
+                                       "0x76AEF:1",
+                                       "0x80C7C:8",
+                                       "0x80C85:4",
+                                       "0x83654:4",
+                                       "0x13947D:3",
+                                       "0x139484:4",
+                                       "0x201BD8:1",
+                                       "0x201BDC:1",
+                                       "0x201BE8:1",
+                                       "0x201BF0:1",
+                                       "0x201BF4:1",
+                                       "0x201C00:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.9549",
+                       "arch":  "arm64",
+                       "file":  "termsrv.dll",
+                       "key":  "33857D0B24a000",
+                       "sha256":  "7F1CA927ACBB4001D3D6A7E3161E57A01DD8FA5D042541FEC807B00C9BC3706A",
+                       "wrapper":  "TermWrap",
+                       "regions":  [
+                                       "0x252D8:8",
+                                       "0x879AC:2",
+                                       "0x879AF:1",
+                                       "0x91A64:10",
+                                       "0x91A6F:2",
+                                       "0x947EC:4",
+                                       "0x15F41D:3",
+                                       "0x15F424:4",
+                                       "0x22E3B0:1",
+                                       "0x22E3B4:1",
+                                       "0x22E3BC:1",
+                                       "0x22E3CC:1",
+                                       "0x22E3D0:1",
+                                       "0x22E3DC:1"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.18362.1916",
+                       "arch":  "arm64",
+                       "file":  "umrdp.dll",
+                       "key":  "5668410C64000",
+                       "sha256":  "717BCF50826206785590A852373A5B58DFF91A2A56D907B738572007877AEBA2",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x02420:4",
+                                       "0x02480:4"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.19041.5440",
+                       "arch":  "arm64",
+                       "file":  "umrdp.dll",
+                       "key":  "4AF781F564000",
+                       "sha256":  "042D35DB59CD884B80BBB948F9DAAB04DC241F4AF0577894B2750655B17CF6C9",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x02410:4",
+                                       "0x02470:4"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22000.978",
+                       "arch":  "arm64",
+                       "file":  "umrdp.dll",
+                       "key":  "D7780EFF66000",
+                       "sha256":  "081B5BEC417B0B7E09F666E01E7F1B5843C25B4C41EA044BC53611DFC2BB8802",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x02728:4",
+                                       "0x02788:4"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.22621.7079",
+                       "arch":  "arm64",
+                       "file":  "umrdp.dll",
+                       "key":  "88F1F2B365000",
+                       "sha256":  "3646F9564DC70F16304CA79102268165D28603089C26B06621F58C4DC00261B5",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x04F44:4",
+                                       "0x04FF4:4"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.9549",
+                       "arch":  "arm64",
+                       "file":  "umrdp.dll",
+                       "key":  "869F13566a000",
+                       "sha256":  "05FF86B63E3355778412CBC08FF1F134D4B5F35DAE0974B070028715818322EF",
+                       "wrapper":  "UmWrap",
+                       "regions":  [
+                                       "0x04DC4:4",
+                                       "0x04E6C:4"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.1591",
+                       "arch":  "arm64",
+                       "file":  "rdpendp.dll",
+                       "key":  "9D8E6D9A9c000",
+                       "sha256":  "F4D393D3AA681B5D59FCF24CFA815A1AB6C0AECA4E84B9EC55A43B7E6F238CD5",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x264B0:8",
+                                       "0x61900:8"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.5074",
+                       "arch":  "arm64",
+                       "file":  "rdpendp.dll",
+                       "key":  "BF88830Ba5000",
+                       "sha256":  "7B1DA0F0BB86EE811B3D0967A028652D9A0D256663808AA6B34B1522FC633CA1",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x27CF0:8",
+                                       "0x66780:8"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.8328",
+                       "arch":  "arm64",
+                       "file":  "rdpendp.dll",
+                       "key":  "A7D0608Da6000",
+                       "sha256":  "4EB8AA43BD3C95E1EA91E5277620430AFD00D66BB016B8C9EF00539BF8A595CE",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x27D00:8",
+                                       "0x66790:8"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.9278",
+                       "arch":  "arm64",
+                       "file":  "rdpendp.dll",
+                       "key":  "8304E856a9000",
+                       "sha256":  "EDCD46A3090E31FD6A900A4697437E1F34A8D5AF7894C4D6B5582D76007976AE",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x2AF20:8",
+                                       "0x6BCA8:8"
+                                   ]
+                   },
+                   {
+                       "version":  "10.0.26100.9549",
+                       "arch":  "arm64",
+                       "file":  "rdpendp.dll",
+                       "key":  "693EAFCAac000",
+                       "sha256":  "C180DFD27BC39BB762CB06B8DAF0AA6B6732844908FD6F240AF1CF454592074E",
+                       "wrapper":  "EndpWrap",
+                       "regions":  [
+                                       "0x2B790:8",
+                                       "0x6D560:8"
                                    ]
                    }
                ]

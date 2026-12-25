@@ -45,7 +45,7 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
           $bad = 0
-          foreach ($dll in 'x64\ReleaseStatic\TermWrap.dll', 'x64\ReleaseStatic\UmWrap.dll', 'x64\ReleaseStatic\EndpWrap.dll', 'ReleaseStatic\TermWrap.dll', 'ReleaseStatic\EndpWrap.dll') {
+          foreach ($dll in 'x64\ReleaseStatic\TermWrap.dll', 'x64\ReleaseStatic\UmWrap.dll', 'x64\ReleaseStatic\EndpWrap.dll', 'ReleaseStatic\TermWrap.dll', 'ReleaseStatic\UmWrap.dll', 'ReleaseStatic\EndpWrap.dll') {
             $deps = @(& $dumpbin.FullName /nologo /dependents $dll | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() })
             Write-Host "$dll imports: $($deps -join ', ')"
             foreach ($d in $deps) {
@@ -67,11 +67,15 @@ jobs:
 
       - name: Patch regression
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Patch-Regression.ps1
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Patch-Regression.ps1 -LogEvents
+
+      - name: EndpWrap loaded into x64 and 32-bit processes
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Load-Check.ps1
 
       - name: Live install in the real Remote Desktop service (x64, static build)
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -Source x64\ReleaseStatic -IUnderstand
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -Source x64\ReleaseStatic -IUnderstand -WithUmWrap
 
       - name: Collect the build
         shell: pwsh
@@ -79,8 +83,8 @@ jobs:
           New-Item -ItemType Directory -Force out\x64, out\x64-static, out\x86, out\x86-static | Out-Null
           Copy-Item x64\Release\TermWrap.dll, x64\Release\UmWrap.dll, x64\Release\EndpWrap.dll, x64\Release\Zydis.dll out\x64
           Copy-Item x64\ReleaseStatic\TermWrap.dll, x64\ReleaseStatic\UmWrap.dll, x64\ReleaseStatic\EndpWrap.dll out\x64-static
-          Copy-Item Release\TermWrap.dll, Release\EndpWrap.dll, Release\Zydis.dll out\x86
-          Copy-Item ReleaseStatic\TermWrap.dll, ReleaseStatic\EndpWrap.dll out\x86-static
+          Copy-Item Release\TermWrap.dll, Release\UmWrap.dll, Release\EndpWrap.dll, Release\Zydis.dll out\x86
+          Copy-Item ReleaseStatic\TermWrap.dll, ReleaseStatic\UmWrap.dll, ReleaseStatic\EndpWrap.dll out\x86-static
           # The x64 folders are ready to use: DLLs and the setup menu together
           Copy-Item setup\* out\x64
           Copy-Item setup\* out\x64-static
@@ -100,24 +104,60 @@ jobs:
         with:
           msbuild-architecture: arm64
 
-      - name: Build TermWrap for ARM64
+      - name: Build the wrappers for ARM64, default
         shell: cmd
         run: |
           rem version.h is normally written by the x64 TermWrap project, which is not built here
           powershell -NoProfile -ExecutionPolicy Bypass -File TermWrap\gen_version.ps1 -OutPath TermWrap\version.h || exit /b 1
-          msbuild TermWrapARM64\TermWrapARM64.vcxproj /m /nologo /v:m /p:Configuration=Release /p:Platform=ARM64 /p:SolutionDir=%CD%\
+          msbuild TermWrapARM64\TermWrapARM64.vcxproj /m /nologo /v:m /p:Configuration=Release /p:Platform=ARM64 /p:SolutionDir=%CD%\ || exit /b 1
           msbuild UmWrapARM64\UmWrapARM64.vcxproj /m /nologo /v:m /p:Configuration=Release /p:Platform=ARM64 /p:SolutionDir=%CD%\ || exit /b 1
+          rem EndpWrap is an ARM64X dll: the ARM64EC platform builds the ARM64 half too and links both
+          msbuild EndpWrapARM64\EndpWrapARM64.vcxproj /m /nologo /v:m /p:Configuration=Release /p:Platform=ARM64EC /p:SolutionDir=%CD%\ || exit /b 1
 
-      - name: Run the ARM64 search on this machine's termsrv.dll
+      - name: Build the wrappers for ARM64, static
+        shell: cmd
+        run: |
+          msbuild TermWrapARM64\TermWrapARM64.vcxproj /m /nologo /v:m /p:Configuration=Release /p:Platform=ARM64 /p:SolutionDir=%CD%\ /p:StaticZydis=true || exit /b 1
+          msbuild UmWrapARM64\UmWrapARM64.vcxproj /m /nologo /v:m /p:Configuration=Release /p:Platform=ARM64 /p:SolutionDir=%CD%\ /p:StaticZydis=true || exit /b 1
+          msbuild EndpWrapARM64\EndpWrapARM64.vcxproj /m /nologo /v:m /p:Configuration=Release /p:Platform=ARM64EC /p:SolutionDir=%CD%\ /p:StaticZydis=true || exit /b 1
+
+      - name: Static build has no extra dependencies
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Host*\*\dumpbin.exe" | Select-Object -Last 1
+          $bad = 0
+          foreach ($dll in 'ARM64\ReleaseStatic\TermWrap.dll', 'ARM64\ReleaseStatic\UmWrap.dll', 'ARM64EC\ReleaseStatic\EndpWrap.dll') {
+            if (-not (Test-Path $dll)) { Write-Host "::error::$dll was not built"; $bad++; continue }
+            $deps = @(& $dumpbin.FullName /nologo /dependents $dll | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() } | Sort-Object -Unique)
+            Write-Host "$dll imports: $($deps -join ', ')"
+            foreach ($d in $deps) {
+              if ($d -notmatch '^(KERNEL32|ADVAPI32)\.dll$') { Write-Host "::error::$dll imports $d"; $bad++ }
+            }
+            if (-not $deps.Count) { Write-Host "::error::could not read the imports of $dll"; $bad++ }
+          }
+          if ($bad) { exit 1 }
+
+      - name: ARM64 checks (search on real files, EndpWrap loaded into ARM64 and x64 processes)
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Arm64-Check.ps1
 
-      - name: Live install in the real Remote Desktop service (ARM64)
+      - name: Live install in the real Remote Desktop service (ARM64, static build)
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -Source ARM64\Release -IUnderstand
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -Source ARM64\ReleaseStatic -IUnderstand -WithUmWrap
+
+      - name: Collect the build
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out\arm64, out\arm64-static | Out-Null
+          Copy-Item ARM64\Release\TermWrap.dll, ARM64\Release\UmWrap.dll, ARM64EC\Release\EndpWrap.dll out\arm64 -ErrorAction SilentlyContinue
+          Copy-Item ARM64\ReleaseStatic\TermWrap.dll, ARM64\ReleaseStatic\UmWrap.dll, ARM64EC\ReleaseStatic\EndpWrap.dll out\arm64-static -ErrorAction SilentlyContinue
+          Get-ChildItem out -Recurse -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { '{0}  {1}' -f $_.Hash, (Resolve-Path -Relative $_.Path) } | Tee-Object out\SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: TermWrap-ARM64-${{ github.sha }}
-          path: ARM64/Release/*.dll
+          path: out
           if-no-files-found: warn
