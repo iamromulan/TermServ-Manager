@@ -86,17 +86,17 @@ param(
 # block and nothing else.
 # ---------------------------------------------------------------------------------------------
 $Default = @{
-    ProductName = 'TermWrap'
-    InstallDir  = '%ProgramFiles%\RDP Wrapper'
-    DataDir     = '%ProgramData%\TermWrap'
+    ProductName = 'TermServ Manager'
+    InstallDir  = '%ProgramFiles%\TermServ-Manager'
+    DataDir     = '%ProgramData%\TermServ-Manager'
     # "Install from the internet" downloads <ReleaseZip> and <ReleaseZip>.sha256 from this
     # repository's newest release on GitHub
-    ReleaseRepo = 'llccd/TermWrap'
-    ReleaseZip  = 'TermWrap.zip'
+    ReleaseRepo = 'iamromulan/TermServ-Manager'
+    ReleaseZip  = 'TermServ-Manager.zip'
     # Filled in when a release is packaged. That copy of the script then downloads the release it
     # came with, so the script and the dlls always match. Empty: the newest release.
     ReleaseTag  = ''
-    CreditLine  = 'TermWrap by llccd and contributors - https://github.com/llccd/TermWrap'
+    CreditLine  = 'https://github.com/iamromulan/TermServ-Manager - engine: TermWrap by llccd and contributors'
 }
 # ---------------------------------------------------------------------------------------------
 

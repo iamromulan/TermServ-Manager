@@ -1,71 +1,101 @@
 <#
     Live install test, for a throwaway machine (CI runners). DO NOT run it on a machine you care
-    about: it installs the engine into the real Remote Desktop service, restarts that service
-    (which drops every Remote Desktop session), and uninstalls again.
+    about: it installs into the real Remote Desktop service, restarts that service (which drops
+    every Remote Desktop session), and uninstalls again.
 
-    It checks what only a real service can show:
+    It runs SetupMenu.cmd the way a person would (through cmd) and checks what only a real
+    machine can show:
       - TermService starts with the DLL as its ServiceDll and has it loaded
       - the engine itself, inside the service, reports every patch as applied (event 1)
-      - uninstall puts the stock ServiceDll back and the service runs again
-    With -WithUmWrap it also installs UmWrap and checks that UmRdpService has it loaded and that
-    UmWrap, inside that service, reports both of its changes as made (event 11).
+      - with -Extras All: UmRdpService has UmWrap loaded and UmWrap reports both changes made
+        (event 11); EndpWrap is in the system folders, Windows points at it, and it loads into
+        a 64-bit and a 32-bit process
+      - uninstall puts everything back to stock and the services run again
 
-    Run: powershell -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -Source <folder with TermWrap.dll> -IUnderstand
+    -Setup   the SetupMenu.cmd to test. Default: setup\SetupMenu.cmd of this repository, which
+             installs from the repository's build output. Give the one in an unpacked release
+             to test a release.
+    -Source  passed on to the script (a folder with the dlls). Default: none.
+    -Tag     passed on to the script: the release to download when it has no dlls beside it.
+
+    Run: powershell -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -IUnderstand
 #>
 param(
-    [Parameter(Mandatory)][string]$Source,
     [switch]$IUnderstand,
+    [string]$Setup,
+    [string]$Source,
+    [ValidateSet('Auto', 'All', 'None')]
+    [string]$Extras = 'Auto',
     [switch]$WithUmWrap,
-    [string]$Repo
+    [string]$Tag,
+    [string]$Repo = (Split-Path $PSScriptRoot -Parent)
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
-# Not as a parameter default: with a mandatory parameter the script is "advanced", and Windows
-# PowerShell 5.1 has no $PSScriptRoot yet when it evaluates the defaults
-if (-not $Repo) { $Repo = Split-Path $PSScriptRoot -Parent }
 if (-not $IUnderstand) { throw 'This restarts the Remote Desktop service. Pass -IUnderstand on a throwaway machine.' }
 $failed = 0
 function Fail([string]$m) { $script:failed++; Write-Host "  FAIL $m" }
 function Pass([string]$m) { Write-Host "  ok   $m" }
-$setup = Join-Path $Repo 'setup\TermWrap-Setup.ps1'
+if (-not $Setup) { $Setup = Join-Path $Repo 'setup\SetupMenu.cmd' }
+$Setup = (Resolve-Path -LiteralPath $Setup).Path
+$sys32 = Join-Path $env:SystemRoot 'System32'
+$sysWow = Join-Path $env:SystemRoot 'SysWOW64'
+$is64 = [Environment]::Is64BitOperatingSystem
 $params = 'HKLM:\SYSTEM\CurrentControlSet\Services\TermService\Parameters'
-function Get-ServiceDll { (Get-Item $params).GetValue('ServiceDll', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+$umParams = 'HKLM:\SYSTEM\CurrentControlSet\Services\UmRdpService\Parameters'
+$rdpTcp = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
+function Get-Raw([string]$Key, [string]$Name) { (Get-Item $Key).GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) }
+
+function Invoke-Setup([string]$Arguments) {
+    # Through cmd, as a double-click or a command line does. Returns the exit code.
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    cmd /c "`"$Setup`" $Arguments" 2>&1 | ForEach-Object { Write-Host "    $_" }
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $prev
+    return $code
+}
 
 $os = Get-CimInstance Win32_OperatingSystem
 $svc = Get-CimInstance Win32_Service -Filter "Name='TermService'"
 "Machine: $env:PROCESSOR_ARCHITECTURE, $($os.Caption) $($os.Version)"
-"termsrv.dll: " + (Get-Item (Join-Path $env:SystemRoot 'System32\termsrv.dll')).VersionInfo.FileVersionRaw
-"TermService before: $($svc.State), start mode $($svc.StartMode), ServiceDll = $(Get-ServiceDll)"
+"Script: $Setup"
+"termsrv.dll: " + (Get-Item (Join-Path $sys32 'termsrv.dll')).VersionInfo.FileVersionRaw
+"TermService before: $($svc.State), start mode $($svc.StartMode), ServiceDll = $(Get-Raw $params 'ServiceDll')"
 "Remote Desktop enabled: " + ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server').fDenyTSConnections -eq 0)
 if ($svc.StartMode -eq 'Disabled') { Set-Service TermService -StartupType Manual; 'TermService was disabled; set to Manual for the test' }
 $started = Get-Date
 
-# UmWrap can only be checked where UmRdpService starts at all
-$um = $false
-if ($WithUmWrap) {
+# What this run is expected to install
+$wantUm = [bool]$WithUmWrap -or $Extras -eq 'All'
+$wantEndp = $Extras -eq 'All'
+if ($wantUm) {
+    # UmWrap can only be checked where UmRdpService starts at all
     try {
         $umSvc = Get-Service UmRdpService
         if ($umSvc.StartType -eq 'Disabled') { Set-Service UmRdpService -StartupType Manual }
         if ($umSvc.Status -ne 'Running') { Start-Service UmRdpService }
         (Get-Service UmRdpService).WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
-        $um = $true
-        'UmRdpService runs on stock: UmWrap will be installed too'
-    } catch { "UmRdpService does not start on this machine without UmWrap either ($($_.Exception.Message)): UmWrap is not tested" }
+        'UmRdpService runs on stock'
+    } catch { Fail "UmRdpService does not start on this machine without UmWrap either ($($_.Exception.Message))"; $wantUm = $false }
 }
 
 "`n=== Install"
-$setupArgs = @('-Action', 'Install', '-Source', $Source)
-if ($um) { $setupArgs += '-WithUmWrap' }
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup @setupArgs | ForEach-Object { "    $_" }
-if ($LASTEXITCODE -ne 0) { Fail "the setup script reported a failed install (exit code $LASTEXITCODE)" } else { Pass 'the setup script reports success' }
+$setupArgs = "-Action Install -Extras $Extras"
+if ($WithUmWrap) { $setupArgs += ' -WithUmWrap' }
+if ($Source) { $setupArgs += " -Source '$Source'" }
+if ($Tag) { $setupArgs += " -Tag '$Tag'" }
+$code = Invoke-Setup $setupArgs
+if ($code -ne 0) { Fail "the setup script reported a failed install (exit code $code)" } else { Pass 'the setup script reports success' }
 
-$dll = Get-ServiceDll
+$dll = Get-Raw $params 'ServiceDll'
 if ($dll -match 'TermWrap\.dll$') { Pass "ServiceDll = $dll" } else { Fail "ServiceDll is $dll" }
 $svc = Get-CimInstance Win32_Service -Filter "Name='TermService'"
 if ($svc.State -eq 'Running') { Pass "TermService is running (PID $($svc.ProcessId))" } else { Fail "TermService is $($svc.State)" }
 $loaded = @()
 if ($svc.ProcessId) { $loaded = @(Get-Process -Id $svc.ProcessId -Module -ErrorAction SilentlyContinue | Where-Object { $_.ModuleName -ieq 'TermWrap.dll' }) }
 if ($loaded.Count) { Pass "TermWrap.dll is loaded in the service: $($loaded[0].FileName)" } else { Fail 'TermWrap.dll is not loaded in the service' }
+$installDir = Split-Path ([Environment]::ExpandEnvironmentVariables([string]$dll)) -Parent
+if (Test-Path -LiteralPath (Join-Path $installDir 'SetupMenu.cmd')) { Pass "SetupMenu.cmd is in the install folder ($installDir)" } else { Fail "SetupMenu.cmd is not in $installDir" }
 
 # What the engine says from inside the service
 $event = $null
@@ -80,10 +110,9 @@ else {
     if ($event.Id -eq 1) { Pass 'event 1: the engine, inside the service, applied every patch' } else { Fail "event $($event.Id): not every patch was applied" }
 }
 
-if ($um) {
+if ($wantUm) {
     "`n=== UmWrap in UmRdpService"
-    $umParams = 'HKLM:\SYSTEM\CurrentControlSet\Services\UmRdpService\Parameters'
-    $umDll = (Get-Item $umParams).GetValue('ServiceDll', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $umDll = Get-Raw $umParams 'ServiceDll'
     if ($umDll -match 'UmWrap\.dll$') { Pass "ServiceDll = $umDll" } else { Fail "UmRdpService ServiceDll is $umDll" }
     $umSvc = Get-CimInstance Win32_Service -Filter "Name='UmRdpService'"
     if ($umSvc.State -eq 'Running') { Pass "UmRdpService is running (PID $($umSvc.ProcessId))" } else { Fail "UmRdpService is $($umSvc.State)" }
@@ -103,16 +132,51 @@ if ($um) {
     }
 }
 
+if ($wantEndp) {
+    "`n=== EndpWrap"
+    $audio = Get-Raw $rdpTcp 'AudioEnumeratorDll'
+    if ($audio -ieq 'EndpWrap.dll') { Pass 'AudioEnumeratorDll = EndpWrap.dll' } else { Fail "AudioEnumeratorDll is $audio" }
+    # Loading it is what every program with remote audio does. One process per kind of program:
+    # this PowerShell (the machine's own architecture) and the 32-bit PowerShell.
+    $loader = Join-Path $env:TEMP 'endpwrap-load-check.ps1'
+    Set-Content -LiteralPath $loader -Encoding ASCII -Value @'
+Add-Type -Namespace T -Name N -MemberDefinition '[DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string p);'
+$h = [T.N]::LoadLibraryW('EndpWrap.dll')
+if ($h -eq [IntPtr]::Zero) { 'not loaded'; exit 1 }
+$m = @(Get-Process -Id $PID -Module | Where-Object { $_.ModuleName -ieq 'EndpWrap.dll' -or $_.ModuleName -ieq 'rdpendp.dll' } | ForEach-Object { $_.FileName })
+'loaded in a ' + $(if ([Environment]::Is64BitProcess) { '64-bit' } else { '32-bit' }) + ' process: ' + ($m -join ', ')
+exit 0
+'@
+    $hosts = @(, @('a process of this machine''s own kind', (Join-Path $sys32 'WindowsPowerShell\v1.0\powershell.exe')))
+    if ($is64) { $hosts += , @('a 32-bit process', (Join-Path $sysWow 'WindowsPowerShell\v1.0\powershell.exe')) }
+    foreach ($h in $hosts) {
+        $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $out = @(& $h[1] -NoProfile -ExecutionPolicy Bypass -File $loader 2>&1 | ForEach-Object { "$_" })
+        $loadCode = $LASTEXITCODE
+        $ErrorActionPreference = $prev
+        if ($loadCode -eq 0 -and ($out -join ' ') -match 'EndpWrap\.dll' -and ($out -join ' ') -match 'rdpendp\.dll') { Pass "EndpWrap.dll loads in $($h[0]), and brings rdpendp.dll with it ($($out -join ' '))" }
+        else { Fail "EndpWrap.dll in $($h[0]): $($out -join ' ')" }
+    }
+}
+
 "`n=== Uninstall"
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $setup -Action Uninstall | Where-Object { $_ -match '^\[' } | ForEach-Object { "    $_" }
-$dll = Get-ServiceDll
+$code = Invoke-Setup '-Action Uninstall'
+if ($code -ne 0) { Fail "the setup script reported a failed uninstall (exit code $code)" }
+$dll = Get-Raw $params 'ServiceDll'
 if ($dll -ieq '%SystemRoot%\System32\termsrv.dll') { Pass 'ServiceDll is stock again' } else { Fail "ServiceDll is $dll after uninstall" }
 $svc = Get-CimInstance Win32_Service -Filter "Name='TermService'"
 if ($svc.State -eq 'Running') { Pass 'TermService is running on stock' } else { Fail "TermService is $($svc.State) after uninstall" }
-if ($um) {
-    $umDll = (Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Services\UmRdpService\Parameters').GetValue('ServiceDll', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+if ($wantUm) {
+    $umDll = Get-Raw $umParams 'ServiceDll'
     if ($umDll -ieq '%SystemRoot%\System32\umrdp.dll') { Pass 'UmRdpService ServiceDll is stock again' } else { Fail "UmRdpService ServiceDll is $umDll after uninstall" }
 }
+if ($wantEndp) {
+    $audio = Get-Raw $rdpTcp 'AudioEnumeratorDll'
+    if ($audio -ieq 'rdpendp.dll') { Pass 'AudioEnumeratorDll is stock again' } else { Fail "AudioEnumeratorDll is $audio after uninstall" }
+    $left = @(@($sys32) + @(if ($is64) { $sysWow }) | ForEach-Object { Join-Path $_ 'EndpWrap.dll' } | Where-Object { Test-Path -LiteralPath $_ })
+    if ($left.Count) { Fail "still there after uninstall: $($left -join ', ')" } else { Pass 'EndpWrap.dll is gone from the system folders' }
+}
+if (Test-Path -LiteralPath $installDir) { Fail "$installDir is still there after uninstall" } else { Pass 'the install folder is gone' }
 
 if ($failed) { "`n$failed check(s) FAILED"; exit 1 }
 "`nAll checks passed"

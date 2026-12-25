@@ -1,8 +1,14 @@
 name: Build and test
 
+# Every push to main: build for x64, x86 and ARM64, test, put the release zip together and install
+# from that zip on an x64 and an ARM64 machine.
+# A version tag (v0.8.0, v0.8.0-pre.1): the same, and then the tested zip is published as a release
+# (a pre-release when the tag has a "-") and installed once more, this time from the internet.
+
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -73,27 +79,34 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Load-Check.ps1
 
-      - name: Live install in the real Remote Desktop service (x64, static build)
+      - name: Live install from the build output (x64, static build, with UmWrap and EndpWrap)
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -Source x64\ReleaseStatic -IUnderstand -WithUmWrap
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -IUnderstand -Extras All
 
       - name: Collect the build
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force out\x64, out\x64-static, out\x86, out\x86-static | Out-Null
+          New-Item -ItemType Directory -Force out\x64, out\x64-static, out\x86, out\x86-static, part | Out-Null
           Copy-Item x64\Release\TermWrap.dll, x64\Release\UmWrap.dll, x64\Release\EndpWrap.dll, x64\Release\Zydis.dll out\x64
           Copy-Item x64\ReleaseStatic\TermWrap.dll, x64\ReleaseStatic\UmWrap.dll, x64\ReleaseStatic\EndpWrap.dll out\x64-static
           Copy-Item Release\TermWrap.dll, Release\UmWrap.dll, Release\EndpWrap.dll, Release\Zydis.dll out\x86
           Copy-Item ReleaseStatic\TermWrap.dll, ReleaseStatic\UmWrap.dll, ReleaseStatic\EndpWrap.dll out\x86-static
-          # The x64 folders are ready to use: DLLs and the setup menu together
-          Copy-Item setup\* out\x64
-          Copy-Item setup\* out\x64-static
           Get-ChildItem out -Recurse -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { '{0}  {1}' -f $_.Hash, (Resolve-Path -Relative $_.Path) } | Tee-Object out\SHA256SUMS.txt
+          # This machine's part of the release: the static dlls under their release names
+          foreach ($w in 'TermWrap', 'UmWrap', 'EndpWrap') {
+            Copy-Item "x64\ReleaseStatic\$w.dll" "part\$w-x64.dll"
+            Copy-Item "ReleaseStatic\$w.dll" "part\$w-x86.dll"
+          }
 
       - uses: actions/upload-artifact@v4
         with:
           name: TermServ-Manager-${{ github.sha }}
           path: out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-x64-x86
+          path: part
 
   arm64:
     runs-on: windows-11-arm
@@ -142,18 +155,24 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Arm64-Check.ps1
 
-      - name: Live install in the real Remote Desktop service (ARM64, static build)
+      # EndpWrap is installed in the test of the release zip below: it needs the 32-bit EndpWrap
+      # beside it, which the x64 machine builds
+      - name: Live install from the build output (ARM64, static build, with UmWrap)
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -Source ARM64\ReleaseStatic -IUnderstand -WithUmWrap
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -IUnderstand -WithUmWrap
 
       - name: Collect the build
         if: always()
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force out\arm64, out\arm64-static | Out-Null
+          New-Item -ItemType Directory -Force out\arm64, out\arm64-static, part | Out-Null
           Copy-Item ARM64\Release\TermWrap.dll, ARM64\Release\UmWrap.dll, ARM64EC\Release\EndpWrap.dll out\arm64 -ErrorAction SilentlyContinue
           Copy-Item ARM64\ReleaseStatic\TermWrap.dll, ARM64\ReleaseStatic\UmWrap.dll, ARM64EC\ReleaseStatic\EndpWrap.dll out\arm64-static -ErrorAction SilentlyContinue
           Get-ChildItem out -Recurse -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { '{0}  {1}' -f $_.Hash, (Resolve-Path -Relative $_.Path) } | Tee-Object out\SHA256SUMS.txt
+          # This machine's part of the release
+          Copy-Item ARM64\ReleaseStatic\TermWrap.dll part\TermWrap-arm64.dll -ErrorAction SilentlyContinue
+          Copy-Item ARM64\ReleaseStatic\UmWrap.dll part\UmWrap-arm64.dll -ErrorAction SilentlyContinue
+          Copy-Item ARM64EC\ReleaseStatic\EndpWrap.dll part\EndpWrap-arm64.dll -ErrorAction SilentlyContinue
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -161,3 +180,144 @@ jobs:
           name: TermWrap-ARM64-${{ github.sha }}
           path: out
           if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-arm64
+          path: part
+
+  # One zip for every architecture, put together from what the two machines built
+  package:
+    needs: [build, arm64]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+
+      - name: Build the release zip
+        shell: powershell
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "build $($env:GITHUB_SHA.Substring(0, 8))" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\Package\New-Package.ps1 -Parts parts -Out release -Version $version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release
+
+  # The zip as a user gets it: unpack, run SetupMenu.cmd, check the services, uninstall
+  zip-test:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+
+      - name: Install from the unpacked zip, with UmWrap and EndpWrap, and uninstall
+        shell: powershell
+        run: |
+          $zip = Get-ChildItem release\*.zip | Select-Object -First 1
+          $want = ((Get-Content "$($zip.FullName).sha256" -Raw).Trim() -split '\s+')[0]
+          $got = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash
+          if ($got -ne $want) { Write-Host "::error::the zip does not match its .sha256"; exit 1 }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath unpacked
+          Get-ChildItem unpacked | ForEach-Object { '{0,10:N0}  {1}' -f $_.Length, $_.Name }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -IUnderstand -Extras All -Setup unpacked\SetupMenu.cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  # Only for a version tag: publish the zip that was just tested
+  release:
+    if: github.ref_type == 'tag'
+    needs: zip-test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release/*.zip
+            release/SetupMenu.cmd
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $zip = Get-ChildItem release\*.zip | Select-Object -First 1
+          $hash = ((Get-Content "$($zip.FullName).sha256" -Raw).Trim() -split '\s+')[0]
+          $pre = $tag -match '-'
+          $notes = @"
+          One zip for every architecture: x64, 32-bit (x86) and ARM64. The setup menu installs what the computer needs.
+
+          **Install from the internet.** In PowerShell:
+
+          ``````
+          irm https://github.com/$repo/releases/download/$tag/SetupMenu.cmd | iex
+          ``````
+
+          It asks for administrator rights, downloads ``$($zip.Name)`` from this release and checks its SHA-256 before it installs.
+
+          **Install without the internet.** Download ``$($zip.Name)``, unpack it and double-click ``SetupMenu.cmd``.
+
+          SHA-256 of ``$($zip.Name)``: ``$hash``
+
+          This build was installed and uninstalled from this very zip on Windows Server 2025 (x64) and Windows 11 (ARM64) before it was published. The 32-bit files are tested against Microsoft's 32-bit Windows 10 files, but have not been installed on a 32-bit Windows.
+          "@ -replace '(?m)^          ', ''
+          Set-Content notes.md $notes -Encoding utf8
+          $flags = @('--title', $tag, '--notes-file', 'notes.md', '--verify-tag')
+          if ($pre) { $flags += '--prerelease' }
+          gh release create $tag --repo $repo @flags $zip.FullName "$($zip.FullName).sha256" release\SetupMenu.cmd release\SHA256SUMS.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  # Only for a version tag: install the published release the way the one-line command does
+  online-test:
+    if: github.ref_type == 'tag'
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the published release from the internet, and uninstall
+        shell: powershell
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $url = "https://github.com/$($env:GITHUB_REPOSITORY)/releases/download/$tag/SetupMenu.cmd"
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          # 1. The script text straight from the release, as "irm | iex" gets it: it must run as PowerShell
+          $text = Invoke-RestMethod $url
+          "Fetched $url as $($text.GetType().Name), $($text.Length) characters"
+          $env:SETUPMENU_FILE = $null
+          & ([scriptblock]::Create($text)) -Action Status
+          # 2. The script alone in an empty folder: with no dlls beside it, it downloads the release
+          New-Item -ItemType Directory -Force online | Out-Null
+          Invoke-WebRequest $url -OutFile online\SetupMenu.cmd -UseBasicParsing
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -IUnderstand -Extras All -Setup online\SetupMenu.cmd -Tag $tag
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
