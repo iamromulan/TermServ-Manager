@@ -12,7 +12,7 @@ My rewrite of [rdpwrap](https://github.com/stascorp/rdpwrap)
 
 4. Enabled audio recording redirection for all SKUs by additional wrap of rdpendp.dll
 
-5. Experimental ARM64 support (no USB redirection for now)
+5. ARM64 support, including UmWrap and EndpWrap
 
 ## Usage
 
@@ -32,7 +32,7 @@ Install first removes any earlier RDP Wrapper or TermWrap install (with a backup
 
 Restarting the Remote Desktop service disconnects every Remote Desktop session (programs keep running), so run it from the console if you can.
 
-The script supports 64-bit Windows only and does not install EndpWrap. For scripts, `-Action Status`, `-Action Install` and `-Action Uninstall` run without questions.
+The script supports 64-bit Windows only (x64 and ARM64) and does not install EndpWrap. For scripts, `-Action Status`, `-Action Install` and `-Action Uninstall` run without questions.
 
 ### Install manually
 
@@ -40,11 +40,13 @@ First, ensure [Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us
 
 Copy the dlls for your architecture to "%ProgramFiles%\RDP Wrapper\" and merge "Install_termwrap_umwrap.reg" or "Install_termwrap_only.reg", then reboot system
 
-UmWrap is only needed on server and home editions, Professional/Enterprise editions already has the features enabled. Currently UmWrap only supports x64 system
+UmWrap is only needed on server and home editions, Professional/Enterprise editions already has the features enabled. It is built for x64, x86 (Windows 10 1809 and later) and ARM64
 
 ### What TermWrap did
 
 Each time the Remote Desktop service starts, TermWrap writes a report to the Windows Application event log (source `TermWrap`): event 1 when every patch was applied, event 2 when some were not found (with the reason for each), event 3 when the search failed and `termsrv.dll` was left unpatched. The setup script shows the same report under Status.
+
+UmWrap writes to the same source each time UmRdpService starts: event 11 when both changes were made, 12 when one was not, 13 when its search failed. EndpWrap is loaded into every application that uses remote audio, so it only writes when its patch failed (event 22, or 23 when its search failed), once per logon session.
 
 ### Uninstall
 
@@ -59,6 +61,8 @@ msbuild TermWrap.sln /p:Configuration=Release /p:Platform=x64 /p:StaticZydis=tru
 ```
 
 This links Zydis and the C runtime into the dlls (output in `x64\ReleaseStatic\`), so neither `Zydis.dll` nor the Visual C++ Redistributable is needed. Do the normal build first, then build the static Zydis library; the commands are at the top of `Static.props`. The default Release build is not changed.
+
+The ARM64 projects take the same switch. They do not use Zydis, so for them it only links the C runtime in (output in `ARM64\ReleaseStatic\`).
 
 ### Enable USB redirection
 
@@ -77,3 +81,5 @@ Just like UmWrap, EndpWrap is only needed on server and home editions. It gets l
 To enable audio recording redirection, both the x64 `EndpWrap.dll` and `Zydis.dll` need to be copied to the system32 folder. The x86 `EndpWrap.dll` and `Zydis.dll` also need to be copied to the syswow64 folder. After that, change the following registry entry from `rdpendp.dll` to `EndpWrap.dll`:
 
 `HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp\AudioEnumeratorDll`
+
+On ARM64 Windows the system32 folder serves both ARM64 and x64 applications, so the `EndpWrap.dll` for it is an ARM64X file that loads into both. Build the `EndpWrapARM64` project for the ARM64EC platform (it builds the ARM64 half too); the result is `ARM64EC\Release\EndpWrap.dll`. It needs no `Zydis.dll`. The x86 `EndpWrap.dll` goes to the syswow64 folder as above.
