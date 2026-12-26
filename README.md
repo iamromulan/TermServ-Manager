@@ -25,7 +25,8 @@ Put `SetupMenu.cmd` (from the `setup` folder) in the same folder as the dlls, th
 2) Install / repair
 3) Settings
 4) Uninstall
-5) Exit
+5) Update
+6) Exit
 ```
 
 Install first removes any earlier RDP Wrapper or TermWrap install (with a backup under `%ProgramData%\TermWrap\backups`), copies the dlls to "%ProgramFiles%\RDP Wrapper\" and restarts the Remote Desktop service, so no reboot is needed. If Remote Desktop does not come back, it puts the stock Windows service back by itself. On server and home editions it installs UmWrap and EndpWrap too (EndpWrap only from a static build, with the x86 `EndpWrap.dll` beside it on 64-bit Windows).
@@ -34,9 +35,11 @@ The folder may hold more than one architecture: the script takes `TermWrap.dll` 
 
 `SetupMenu.cmd` is a cmd file and a PowerShell script in one, so its text can also be run straight from the internet (`irm <address of SetupMenu.cmd> | iex`). With no dlls beside it, it downloads `TermWrap.zip` and `TermWrap.zip.sha256` from the newest release of the repository named in the settings block at its top, checks the SHA-256 and installs from that. A project that ships TermWrap under its own name changes that block.
 
+Every dll carries the release it was built for (its product version, for example `v0.7`) and the commit. The script shows that for the installed engine. Update asks GitHub for the releases of that same repository, and when one is newer than what is installed it downloads it, checks the SHA-256 and lets that release's own `SetupMenu.cmd` install it, with the same parts as before (UmWrap, EndpWrap). Someone on a release is offered releases only; someone on a pre-release is offered pre-releases too.
+
 Restarting the Remote Desktop service disconnects every Remote Desktop session (programs keep running), so run it from the console if you can.
 
-The script works on x64, x86 and ARM64 Windows. For scripts, `SetupMenu.cmd -Action Status`, `-Action Install` and `-Action Uninstall` run without questions; `-Extras All` or `-Extras None` decides about UmWrap and EndpWrap whatever the edition.
+The script works on x64, x86 and ARM64 Windows. For scripts, `SetupMenu.cmd -Action Status`, `-Action Install`, `-Action Update` and `-Action Uninstall` run without questions; `-Action CheckUpdate` only looks (exit code 2: an update is available) and needs no administrator rights; `-Action Update -Tag v1.2.3` installs that release whatever is installed now; `-Extras All` or `-Extras None` decides about UmWrap and EndpWrap whatever the edition.
 
 ### Install manually
 

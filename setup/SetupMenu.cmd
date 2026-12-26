@@ -32,8 +32,13 @@
     those sessions keep running; people can reconnect after about half a minute.
 
 .PARAMETER Action
-    Menu (default) | Status | Install | Uninstall | Settings. Clean is the old name of Uninstall.
-    Status, Install and Uninstall run without questions, for use from other scripts.
+    Menu (default) | Status | Install | Update | CheckUpdate | Uninstall | Settings.
+    Clean is the old name of Uninstall.
+    Status, Install, Update, CheckUpdate and Uninstall run without questions, for use from other
+    scripts. Update fetches the newest release when it is newer than what is installed (or the
+    release named by -Tag, whatever is installed) and lets that release's own SetupMenu.cmd install
+    it, with the same parts as now. CheckUpdate only says what it found and changes nothing; its
+    exit code is 2 when an update is available, 0 when not.
 
 .PARAMETER Source
     Folder with the dlls. Accepted names: TermWrap-x64.dll (as in a release), TermWrap.dll, or
@@ -68,7 +73,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Menu', 'Status', 'Install', 'Uninstall', 'Clean', 'Settings')]
+    [ValidateSet('Menu', 'Status', 'Install', 'Update', 'CheckUpdate', 'Uninstall', 'Clean', 'Settings')]
     [string]$Action = 'Menu',
     [string]$Source,
     [ValidateSet('Auto', 'All', 'None')]
@@ -109,6 +114,7 @@ if (-not $DataDir)     { $DataDir = [Environment]::ExpandEnvironmentVariables($D
 $ReleaseRepo = $Default.ReleaseRepo
 $ReleaseZip  = $Default.ReleaseZip
 $ReleaseTag  = $Default.ReleaseTag
+$AskedTag    = $Tag               # what -Tag said, before the script's own release is filled in
 if (-not $Tag) { $Tag = $ReleaseTag }
 $CreditLine  = $Default.CreditLine
 $InstallDir  = $InstallDir.TrimEnd('\')
@@ -126,7 +132,7 @@ $ScriptName  = 'SetupMenu.cmd'
 
 # Changed while the script runs. A table, so the functions below can change it whatever scope
 # they run in (the file is started as a script block, where $script: is not this scope).
-$State = @{ Source = $Source; InstallOk = $false; ExitCode = 0 }
+$State = @{ Source = $Source; InstallOk = $false; ExitCode = 0; Leave = $false }
 
 $Stock = @{
     TermService  = '%SystemRoot%\System32\termsrv.dll'
@@ -380,6 +386,8 @@ function Show-Summary {
     $rdp = Test-RdpEnabled
     $listen = Test-Listener
     Write-Host ("  Engine         : {0}" -f (Get-Engine $dll))
+    $ver = Get-InstalledVersion
+    if ($ver) { Write-Host ("  Version        : {0}" -f $ver.Tag) }
     $line = "  Remote Desktop : {0}, service {1}, {2}" -f $(if ($rdp) { 'on' } else { 'OFF' }), $svc.Status.ToString().ToLower(),
         $(if ($listen) { "listening on port $(Get-RdpPort)" } else { 'NOT listening' })
     if ($rdp -and -not $listen) { Write-Host $line -ForegroundColor Yellow } else { Write-Host $line }
@@ -400,6 +408,9 @@ function Show-Status {
     Write-Host ''
     Write-Host ("Windows          : {0} ({1})" -f $ed.Name, $ed.EditionId)
     Write-Host ("Engine           : {0}" -f (Get-Engine $s.TermServiceDll))
+    $ver = Get-InstalledVersion
+    if ($ver) { Write-Host ("Version          : {0} (built from commit {1})" -f $ver.Tag, $ver.Commit) }
+    if ($ReleaseTag) { Write-Host ("This setup file  : {0}" -f $ReleaseTag) }
     Write-Host ("TermService      : {0} (PID {1}), ServiceDll = {2}" -f $svc.State, $svc.ProcessId, $s.TermServiceDll)
     Write-Host ("Loaded wrapper   : {0}" -f $(if ($loaded.Count) { $loaded -join '; ' } else { 'none' }))
     $rep = Get-LastReport
@@ -697,9 +708,10 @@ function Find-Source {
     return $src
 }
 
-function Get-Release {
+function Get-Release([string]$Release = $Tag) {
     # Download the release zip, check it against its published SHA-256, unpack it. Returns the folder.
-    $base = if ($Tag) { "https://github.com/$ReleaseRepo/releases/download/$Tag" } else { "https://github.com/$ReleaseRepo/releases/latest/download" }
+    # No release named: the newest one.
+    $base = if ($Release) { "https://github.com/$ReleaseRepo/releases/download/$Release" } else { "https://github.com/$ReleaseRepo/releases/latest/download" }
     $dir = Join-Path $env:TEMP ('setupmenu-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $zip = Join-Path $dir $ReleaseZip
@@ -858,7 +870,8 @@ function Invoke-Install {
     $src = Get-SourceOrRelease
     $plan = Get-Plan $src
     Test-Source $src
-    Write-Step "Installing from $($src.Dir) ($($src.Arch))"
+    $new = Get-DllVersion $src.TermWrap
+    Write-Step "Installing $(if ($new -and $new.Tag) { "$($new.Tag) " })from $($src.Dir) ($($src.Arch))"
     foreach ($n in $plan.Notes) { Write-Bad $n }
 
     # Work from a private copy: the source may sit inside a folder that Clean removes
@@ -999,6 +1012,163 @@ function Show-SettingsMenu {
 }
 
 # ---------------------------------------------------------------------------------------------
+# Versions and updates
+# ---------------------------------------------------------------------------------------------
+function Get-DllVersion([string]$Path) {
+    # Every dll says which release it was built for (its product version is the release tag) and
+    # from which commit. A build that is not a release says so: "v1.2.3-4-gabc1234" or "dev-...".
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $v = (Get-Item -LiteralPath $Path).VersionInfo
+    [pscustomobject]@{ Tag = ([string]$v.ProductVersion).Trim(); Commit = ([string]$v.FileVersion).Trim() }
+}
+
+function Test-EngineInstalled {
+    return ((Test-SamePath (Get-RawValue $TermSvcParams 'ServiceDll') $InstallDll) -and (Test-Path -LiteralPath $InstallDll -PathType Leaf))
+}
+
+function Get-InstalledVersion {
+    if (-not (Test-EngineInstalled)) { return $null }
+    return Get-DllVersion $InstallDll
+}
+
+function Get-InstalledExtras {
+    [pscustomobject]@{
+        UmWrap   = ((Get-RawValue $UmRdpParams 'ServiceDll') -match 'UmWrap\.dll')
+        EndpWrap = ((Get-RawValue $RdpTcp 'AudioEnumeratorDll') -ieq 'EndpWrap.dll')
+    }
+}
+
+function ConvertTo-Version([string]$Tag) {
+    # v1.2.3 or v1.2.3-pre.4 (v1.2 counts as v1.2.0). Anything else, such as the name of a
+    # development build, is $null: it cannot be compared.
+    if ($Tag -notmatch '^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.]+))?$') { return $null }
+    $patch = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
+    [pscustomobject]@{ Numbers = @([int]$Matches[1], [int]$Matches[2], $patch); Pre = [string]$Matches[4] }
+}
+
+function Compare-Version([string]$A, [string]$B) {
+    # 1 when A is newer than B, -1 when older, 0 when the same; $null when one cannot be compared
+    $x = ConvertTo-Version $A
+    $y = ConvertTo-Version $B
+    if (-not $x -or -not $y) { return $null }
+    for ($i = 0; $i -lt 3; $i++) {
+        if ($x.Numbers[$i] -ne $y.Numbers[$i]) { return [Math]::Sign($x.Numbers[$i] - $y.Numbers[$i]) }
+    }
+    # A pre-release comes before the release it leads to: v1.0.0-pre.2 < v1.0.0
+    if (-not $x.Pre -and -not $y.Pre) { return 0 }
+    if (-not $x.Pre) { return 1 }
+    if (-not $y.Pre) { return -1 }
+    $p = @($x.Pre -split '\.')
+    $q = @($y.Pre -split '\.')
+    for ($i = 0; $i -lt [Math]::Max($p.Count, $q.Count); $i++) {
+        if ($i -ge $p.Count) { return -1 }
+        if ($i -ge $q.Count) { return 1 }
+        if ($p[$i] -eq $q[$i]) { continue }
+        $pn = $p[$i] -match '^\d+$'
+        $qn = $q[$i] -match '^\d+$'
+        if ($pn -and $qn) { return [Math]::Sign([int]$p[$i] - [int]$q[$i]) }
+        if ($pn) { return -1 }
+        if ($qn) { return 1 }
+        return [Math]::Sign([string]::CompareOrdinal($p[$i], $q[$i]))
+    }
+    return 0
+}
+
+function Get-ReleaseTags {
+    # The published releases of $ReleaseRepo, each marked as a pre-release or not
+    $oldProgress = $ProgressPreference
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        try {
+            $list = Invoke-RestMethod -Uri "https://api.github.com/repos/$ReleaseRepo/releases?per_page=30" -Headers @{ 'User-Agent' = 'SetupMenu'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 20
+            return @($list | Where-Object { -not $_.draft } | ForEach-Object { [pscustomobject]@{ Tag = [string]$_.tag_name; Pre = [bool]$_.prerelease } })
+        } catch {
+            $why = $_.Exception.Message
+        }
+        # GitHub limits how often that list may be asked for from one address. The newest full
+        # release needs no list: its address redirects to the page of that release.
+        try {
+            $req = [Net.WebRequest]::Create("https://github.com/$ReleaseRepo/releases/latest")
+            $req.AllowAutoRedirect = $false
+            $req.Method = 'HEAD'
+            $req.Timeout = 20000
+            $req.UserAgent = 'SetupMenu'
+            $resp = $req.GetResponse()
+            $location = [string]$resp.Headers['Location']
+            $resp.Close()
+            if ($location -match '/releases/tag/([^/?#]+)$') { return @([pscustomobject]@{ Tag = [uri]::UnescapeDataString($Matches[1]); Pre = $false }) }
+        } catch { }
+        throw "Could not ask GitHub for the releases of $ReleaseRepo ($why)."
+    } finally {
+        $ProgressPreference = $oldProgress
+    }
+}
+
+function Select-NewestTag($Releases, [bool]$IncludePre) {
+    # The highest version among the releases, not the most recently published one
+    $best = $null
+    foreach ($r in @($Releases)) {
+        if ($r.Pre -and -not $IncludePre) { continue }
+        if (-not (ConvertTo-Version $r.Tag)) { continue }
+        if (-not $best -or (Compare-Version $r.Tag $best) -gt 0) { $best = $r.Tag }
+    }
+    return $best
+}
+
+function Get-UpdateState {
+    # What is installed, what the newest release is, and what follows from that:
+    #   NotInstalled | NoRelease | Unknown (a development build is installed) | UpToDate | Newer
+    # NewerPre: a pre-release newer than both. It is named, never installed without being asked for.
+    $s = [pscustomobject]@{ Installed = $null; Commit = $null; Newest = $null; NewerPre = $null; Result = 'NotInstalled' }
+    $installed = Get-InstalledVersion
+    if (-not $installed) { return $s }
+    $s.Installed = $installed.Tag
+    $s.Commit = $installed.Commit
+    $known = [bool](ConvertTo-Version $installed.Tag)
+    $releases = @(Get-ReleaseTags)
+    # Someone on a pre-release is offered pre-releases too; someone on a release only releases
+    $onPre = (-not $known) -or ($installed.Tag -match '-')
+    $s.Newest = Select-NewestTag $releases $onPre
+    if (-not $onPre) {
+        $pre = Select-NewestTag $releases $true
+        if ($pre -and $pre -ne $s.Newest -and (Compare-Version $pre $installed.Tag) -gt 0) { $s.NewerPre = $pre }
+    }
+    if (-not $s.Newest) { $s.Result = 'NoRelease' }
+    elseif (-not $known) { $s.Result = 'Unknown' }
+    elseif ((Compare-Version $s.Newest $installed.Tag) -gt 0) { $s.Result = 'Newer' }
+    else { $s.Result = 'UpToDate' }
+    return $s
+}
+
+function Show-UpdateState($s) {
+    switch ($s.Result) {
+        'NotInstalled' { Write-Host "$ProductName is not installed on this computer. Use Install." }
+        'NoRelease'    { Write-Host "Installed: $($s.Installed). https://github.com/$ReleaseRepo has no full release yet." }
+        'Unknown'      { Write-Bad "Installed: $($s.Installed), built from commit $($s.Commit). That is not a release, so it cannot be compared. The newest release is $($s.Newest)." }
+        'UpToDate'     { Write-Ok "Installed: $($s.Installed). That is the newest release." }
+        'Newer'        { Write-Bad "Installed: $($s.Installed). A newer release is available: $($s.Newest)." }
+    }
+    if ($s.NewerPre) { Write-Host "There is a newer pre-release, $($s.NewerPre). To try it: $ScriptName -Action Update -Tag $($s.NewerPre)" }
+}
+
+function Invoke-Update([string]$Release) {
+    # Fetch that release and let its own SetupMenu.cmd install it: a newer release may install
+    # differently than this script knows. The same parts stay installed as now.
+    $extras = Get-InstalledExtras
+    $setupArgs = '-Action Install -Extras None'
+    if ($extras.UmWrap) { $setupArgs += ' -WithUmWrap' }
+    if ($extras.EndpWrap) { $setupArgs += ' -WithEndpWrap' }
+    $dir = Get-Release $Release
+    $new = Join-Path $dir $ScriptName
+    if (-not (Test-Path -LiteralPath $new -PathType Leaf)) { throw "Release $Release has no $ScriptName." }
+    Write-Step "Installing $Release with its own $ScriptName"
+    & $env:ComSpec /c "`"$new`" $setupArgs" | Out-Host
+    $State.InstallOk = ($LASTEXITCODE -eq 0)
+    if ($State.InstallOk) { Write-Ok "Updated to $Release." } else { Write-Bad "The update to $Release did not succeed; see above." }
+}
+
+# ---------------------------------------------------------------------------------------------
 # Menu
 # ---------------------------------------------------------------------------------------------
 function Wait-Enter { [void](Read-Host 'Press Enter to go back to the menu') }
@@ -1025,6 +1195,23 @@ function Invoke-InstallFromMenu {
     Invoke-Install
 }
 
+function Invoke-UpdateFromMenu {
+    Write-Host ''
+    $s = Get-UpdateState
+    Show-UpdateState $s
+    if ($s.Result -ne 'Newer' -and $s.Result -ne 'Unknown') { return }
+    Write-Host "  Updating downloads $($s.Newest) from https://github.com/$ReleaseRepo/releases, checks its SHA-256"
+    Write-Host '  and installs it in place of what is there now.'
+    if (-not (Confirm-Restart 'Updating')) { Write-Host 'Nothing changed.'; return }
+    Invoke-Update $s.Newest
+    if ($State.InstallOk) {
+        # This menu is the old version's. The new one is in the install folder.
+        Write-Host ''
+        Write-Host "  This window still shows the old setup. Start $ScriptName again from $InstallDir to use the new one."
+        $State.Leave = $true
+    }
+}
+
 function Show-Menu {
     while ($true) {
         try { Clear-Host } catch { }
@@ -1038,7 +1225,8 @@ function Show-Menu {
         Write-Host '  2) Install / repair start from stock, then install TermWrap'
         Write-Host '  3) Settings         Remote Desktop options'
         Write-Host '  4) Uninstall        back to stock Windows'
-        Write-Host '  5) Exit'
+        Write-Host '  5) Update           look for a newer release and install it'
+        Write-Host '  6) Exit'
         Write-Host ''
         $c = (Read-Host 'Choice').Trim()
         try {
@@ -1050,7 +1238,8 @@ function Show-Menu {
                     if (Confirm-Restart 'Uninstalling') { Invoke-Clean } else { Write-Host 'Nothing changed.' }
                     Wait-Enter
                 }
-                '5' { return }
+                '5' { Invoke-UpdateFromMenu; Wait-Enter; if ($State.Leave) { return } }
+                '6' { return }
                 default { }
             }
         } catch {
@@ -1082,6 +1271,15 @@ function Invoke-Main {
         Write-Bad 'This is a 32-bit PowerShell on 64-bit Windows. Run it from the 64-bit PowerShell, or start SetupMenu.cmd, which picks the right one.'
         return
     }
+    if ($Action -eq 'CheckUpdate') {
+        # Only reads and asks GitHub: no administrator rights needed
+        try {
+            $s = Get-UpdateState
+            Show-UpdateState $s
+            $State.ExitCode = if ($s.Result -eq 'Newer') { 2 } else { 0 }
+        } catch { Write-Bad $_.Exception.Message }
+        return
+    }
     if (-not (Test-Admin)) {
         if (-not $Interactive) {
             Write-Bad 'Run this from an elevated prompt (Run as administrator).'
@@ -1110,6 +1308,24 @@ function Invoke-Main {
             'Settings'  { Show-SettingsMenu }
             'Status'    { Show-Status }
             'Install'   { Invoke-Install; if (-not $State.InstallOk) { $State.ExitCode = 1 }; Show-Status }
+            'Update'    {
+                if ($AskedTag) {
+                    # A release named with -Tag is installed whatever is there now (also an older one)
+                    if (-not (Test-EngineInstalled)) { throw "$ProductName is not installed on this computer. Use -Action Install." }
+                    Invoke-Update $AskedTag
+                    if (-not $State.InstallOk) { $State.ExitCode = 1 }
+                } else {
+                    $s = Get-UpdateState
+                    Show-UpdateState $s
+                    if ($s.Result -eq 'Newer') {
+                        Invoke-Update $s.Newest
+                        if (-not $State.InstallOk) { $State.ExitCode = 1 }
+                    } elseif ($s.Result -eq 'Unknown') {
+                        Write-Bad "Nothing was changed. To put a release in place of this build: -Action Update -Tag $($s.Newest)"
+                        $State.ExitCode = 2
+                    } elseif ($s.Result -eq 'NotInstalled') { $State.ExitCode = 1 }
+                }
+            }
             default     { Invoke-Clean; Show-Status }   # Uninstall / Clean
         }
     } catch {
