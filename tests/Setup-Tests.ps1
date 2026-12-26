@@ -205,7 +205,8 @@ Check 'a release is newer than a pre-release of an earlier version' ((Compare-Ve
 Check 'the same version is the same; v0.7 counts as v0.7.0' ((Compare-Version 'v0.8.0' 'v0.8.0') -eq 0 -and (Compare-Version 'v0.7' 'v0.7.0') -eq 0)
 Check 'a name that is no version cannot be compared' ($null -eq (Compare-Version 'Unknown' 'v0.8.0') -and $null -eq (Compare-Version 'v0.8.0' 'nightly'))
 $v = Get-DllVersion (Join-Path $static64 'TermWrap.dll')
-Check 'a built dll says which release and commit it is' ($v.Tag -match '^v\d' -and $v.Commit -match '^[0-9a-f]{8}$')
+# The tag is "Unknown" where the build had no tags to look at (a branch build in CI)
+Check 'a built dll says which release and commit it is' (($v.Tag -match '^v\d' -or $v.Tag -eq 'Unknown') -and $v.Commit -match '^[0-9a-f]{8}$')
 Check 'a missing dll has no version' ($null -eq (Get-DllVersion (Join-Path $tmp 'nothing.dll')))
 
 Microsoft.PowerShell.Utility\Write-Host 'R: is there an update?'
