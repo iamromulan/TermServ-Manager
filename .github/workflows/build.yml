@@ -307,7 +307,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install the published release from the internet, and uninstall
+      - name: Install the published release from the internet, update it to itself, and uninstall
         shell: powershell
         run: |
           $tag = $env:GITHUB_REF_NAME
@@ -321,5 +321,5 @@ jobs:
           # 2. The script alone in an empty folder: with no dlls beside it, it downloads the release
           New-Item -ItemType Directory -Force online | Out-Null
           Invoke-WebRequest $url -OutFile online\SetupMenu.cmd -UseBasicParsing
-          powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -IUnderstand -Extras All -Setup online\SetupMenu.cmd -Tag $tag
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -IUnderstand -Extras All -Setup online\SetupMenu.cmd -Tag $tag -UpdateTag $tag
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

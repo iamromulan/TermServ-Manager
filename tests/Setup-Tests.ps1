@@ -196,6 +196,94 @@ Check 'a dll that does not load: reports failure' ($ok -eq $false)
 Check 'Windows stays pointed at its own rdpendp.dll' ($global:Reg[$audioKey] -eq $Stock.Audio)
 Check 'and the copies are taken away again' (-not (Test-Path (Join-Path $Sys32 'EndpWrap.dll')) -and -not (Test-Path (Join-Path $SysWow 'EndpWrap.dll')))
 
+Microsoft.PowerShell.Utility\Write-Host 'Q: versions'
+Check 'v1.2.3 is newer than v1.2.2' ((Compare-Version 'v1.2.3' 'v1.2.2') -eq 1)
+Check 'numbers are compared as numbers: v0.10.0 is newer than v0.9.0' ((Compare-Version 'v0.10.0' 'v0.9.0') -eq 1)
+Check 'a pre-release is older than its release' ((Compare-Version 'v0.8.0-pre.1' 'v0.8.0') -eq -1)
+Check 'pre.2 is newer than pre.1, and pre.10 than pre.9' ((Compare-Version 'v0.8.0-pre.2' 'v0.8.0-pre.1') -eq 1 -and (Compare-Version 'v0.8.0-pre.10' 'v0.8.0-pre.9') -eq 1)
+Check 'a release is newer than a pre-release of an earlier version' ((Compare-Version 'v0.8.0' 'v0.7.9-pre.5') -eq 1)
+Check 'the same version is the same; v0.7 counts as v0.7.0' ((Compare-Version 'v0.8.0' 'v0.8.0') -eq 0 -and (Compare-Version 'v0.7' 'v0.7.0') -eq 0)
+Check 'a name that is no version cannot be compared' ($null -eq (Compare-Version 'Unknown' 'v0.8.0') -and $null -eq (Compare-Version 'v0.8.0' 'nightly'))
+$v = Get-DllVersion (Join-Path $static64 'TermWrap.dll')
+Check 'a built dll says which release and commit it is' ($v.Tag -match '^v\d' -and $v.Commit -match '^[0-9a-f]{8}$')
+Check 'a missing dll has no version' ($null -eq (Get-DllVersion (Join-Path $tmp 'nothing.dll')))
+
+Microsoft.PowerShell.Utility\Write-Host 'R: is there an update?'
+function Get-ReleaseTags { $global:Asked++; return $global:Releases }
+function Get-InstalledVersion { if ($global:Installed) { [pscustomobject]@{ Tag = $global:Installed; Commit = '0badc0de' } } }
+function Rel([string]$t, [bool]$pre = $false) { [pscustomobject]@{ Tag = $t; Pre = $pre } }
+function State([string]$installed, $releases) { $global:Installed = $installed; $global:Releases = @($releases); $global:Asked = 0; return Get-UpdateState }
+$s = State '' @(Rel 'v0.8.0')
+Check 'nothing installed: says so, and does not ask GitHub' ($s.Result -eq 'NotInstalled' -and $global:Asked -eq 0)
+$s = State 'v0.8.0-pre.1' @((Rel 'v0.8.0-pre.1' $true), (Rel 'v0.8.0-pre.2' $true))
+Check 'on a pre-release, a newer pre-release is an update' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0-pre.2')
+$s = State 'v0.8.0-pre.2' @((Rel 'v0.8.0-pre.1' $true), (Rel 'v0.8.0-pre.2' $true))
+Check 'on the newest pre-release: up to date' ($s.Result -eq 'UpToDate')
+$s = State 'v0.8.0-pre.2' @((Rel 'v0.8.0-pre.2' $true), (Rel 'v0.8.0'))
+Check 'on a pre-release, its full release is an update' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0')
+$s = State 'v0.8.0' @((Rel 'v0.8.0'), (Rel 'v0.9.0-pre.1' $true))
+Check 'on a full release, a pre-release is named but is not the update' ($s.Result -eq 'UpToDate' -and $s.NewerPre -eq 'v0.9.0-pre.1')
+$s = State 'v0.8.0' @((Rel 'v0.8.1'), (Rel 'v0.10.0'), (Rel 'v0.9.0'), (Rel 'v0.8.0'), (Rel 'not-a-version'))
+Check 'the highest version wins, wherever it is in the list' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.10.0' -and -not $s.NewerPre)
+$s = State 'v0.9.0' @((Rel 'v0.8.0'), (Rel 'v0.8.1'))
+Check 'an install newer than every release is left alone' ($s.Result -eq 'UpToDate')
+$s = State 'v0.7' @((Rel 'v0.8.0-pre.1' $true))
+Check 'no full release yet: says so and names the pre-release' ($s.Result -eq 'NoRelease' -and $s.NewerPre -eq 'v0.8.0-pre.1')
+$s = State 'Unknown' @((Rel 'v0.8.0'), (Rel 'v0.9.0-pre.1' $true))
+Check 'a build with no version: cannot be compared, the newest of all is named' ($s.Result -eq 'Unknown' -and $s.Newest -eq 'v0.9.0-pre.1')
+
+Microsoft.PowerShell.Utility\Write-Host 'S: the update itself (the release is a stand-in that writes down how it was called)'
+$fake = Join-Path $tmp 'release'; New-Item -ItemType Directory -Force -Path $fake | Out-Null
+function Set-FakeRelease([int]$code) { [IO.File]::WriteAllText((Join-Path $fake 'SetupMenu.cmd'), "@echo %*> `"%~dp0args.txt`"`r`n@exit /b $code`r`n", [Text.Encoding]::ASCII) }
+function Get-Release([string]$Release = $Tag) { $global:Fetched = $Release; return $fake }
+function Get-InstalledExtras { [pscustomobject]@{ UmWrap = $global:HasUm; EndpWrap = $global:HasEndp } }
+function Test-Admin { return $true }
+function Test-EngineInstalled { return [bool]$global:Installed }
+function Show-Status { }
+function FakeArgs { ([IO.File]::ReadAllText((Join-Path $fake 'args.txt'))).Trim() }
+function Main([string]$action, [string]$asked = '') { $script:Action = $action; $script:AskedTag = $asked; $global:Fetched = $null; $State.InstallOk = $false; Remove-Item (Join-Path $fake 'args.txt') -ErrorAction SilentlyContinue; Invoke-Main }
+Set-FakeRelease 0
+$global:HasUm = $true; $global:HasEndp = $false
+[void](State 'v0.8.0-pre.1' @((Rel 'v0.8.0-pre.1' $true), (Rel 'v0.8.0-pre.2' $true)))
+Main 'Update'
+Check 'the newer release is fetched' ($global:Fetched -eq 'v0.8.0-pre.2')
+Check 'its own setup installs it, with the parts that were installed' ((FakeArgs) -eq '-Action Install -Extras None -WithUmWrap')
+Check 'reports success' ($State.InstallOk -eq $true -and $State.ExitCode -eq 0)
+$global:HasUm = $true; $global:HasEndp = $true
+Main 'Update'
+Check 'UmWrap and EndpWrap both installed: both again' ((FakeArgs) -eq '-Action Install -Extras None -WithUmWrap -WithEndpWrap')
+$global:HasUm = $false; $global:HasEndp = $false
+Main 'Update'
+Check 'neither installed: neither added' ((FakeArgs) -eq '-Action Install -Extras None')
+Set-FakeRelease 1
+Main 'Update'
+Check 'the new setup fails: reported as a failure' ($State.InstallOk -eq $false -and $State.ExitCode -eq 1)
+Set-FakeRelease 0
+[void](State 'v0.8.0-pre.2' @((Rel 'v0.8.0-pre.1' $true), (Rel 'v0.8.0-pre.2' $true)))
+Main 'Update'
+Check 'already the newest: nothing is fetched, and that is a success' ($null -eq $global:Fetched -and $State.ExitCode -eq 0)
+Main 'Update' 'v0.8.0-pre.1'
+Check 'a release named with -Tag is installed even when it is older' ($global:Fetched -eq 'v0.8.0-pre.1' -and $State.InstallOk -eq $true -and $State.ExitCode -eq 0)
+[void](State 'Unknown' @((Rel 'v0.8.0')))
+Main 'Update'
+Check 'a build with no version is not replaced without -Tag' ($null -eq $global:Fetched -and $State.ExitCode -eq 2)
+[void](State '' @((Rel 'v0.8.0')))
+Main 'Update'
+Check 'not installed: Update refuses' ($null -eq $global:Fetched -and $State.ExitCode -eq 1)
+Main 'Update' 'v0.8.0'
+Check 'not installed: Update -Tag refuses too' ($null -eq $global:Fetched -and $State.ExitCode -eq 1)
+function Test-Admin { return $false }
+[void](State 'v0.8.0-pre.1' @((Rel 'v0.8.0-pre.1' $true), (Rel 'v0.8.0-pre.2' $true)))
+Main 'CheckUpdate'
+Check 'CheckUpdate needs no administrator rights; exit code 2 means an update is available' ($State.ExitCode -eq 2 -and $null -eq $global:Fetched)
+[void](State 'v0.8.0-pre.2' @((Rel 'v0.8.0-pre.2' $true)))
+Main 'CheckUpdate'
+Check 'CheckUpdate: exit code 0 when up to date' ($State.ExitCode -eq 0)
+function Get-ReleaseTags { throw 'no network' }
+Main 'CheckUpdate'
+Check 'CheckUpdate: GitHub cannot be reached is a failure, not "up to date"' ($State.ExitCode -eq 1)
+$script:Action = 'Status'; $script:AskedTag = ''
+
 Microsoft.PowerShell.Utility\Write-Host 'O: the file as a cmd script'
 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 $out = @(cmd /c "`"$Script`" -Action Bogus" 2>&1 | ForEach-Object { "$_" })

@@ -42,8 +42,11 @@ Either way:
    2) Install / repair
    3) Settings
    4) Uninstall
-   5) Exit
+   5) Update
+   6) Exit
    ```
+
+   (Update is new after v0.8.0-pre.1, whose menu ends with 5) Exit.)
 
 3. Choose **2**. It says what it will install and asks you to type `YES`, because the Remote Desktop service restarts and every Remote Desktop session is disconnected for about half a minute. Programs in those sessions keep running.
 
@@ -65,12 +68,35 @@ From a script or a command line, the same actions run without questions:
 ```
 SetupMenu.cmd -Action Status
 SetupMenu.cmd -Action Install
+SetupMenu.cmd -Action Update
 SetupMenu.cmd -Action Uninstall
 ```
 
 `-Extras All` installs UmWrap and EndpWrap on any edition and `-Extras None` on none. `-Source 'C:\some folder'` takes the DLLs from that folder.
 
 To check a download: the SHA-256 of the zip is on its release page, and each release carries a build record you can verify with `gh attestation verify TermServ-Manager.zip --repo iamromulan/TermServ-Manager`.
+
+## Updating TermServ Manager
+
+Every file says which release it is. Each DLL carries the release tag as its product version (right-click, Properties, Details) and the commit it was built from, and `SetupMenu.cmd` carries the tag of the release it came with. The setup menu and the Status page show the installed version.
+
+**Update** (option 5, in releases after v0.8.0-pre.1) asks GitHub which releases exist and compares the newest with what is installed. If there is a newer one, it asks first, then downloads it, checks its SHA-256 and lets the new release's own `SetupMenu.cmd` install it over the old one. UmWrap and EndpWrap stay installed if they were, and are not added if they were not. Like Install, it restarts the Remote Desktop service, so Remote Desktop sessions are disconnected for a moment.
+
+- On a full release you are offered full releases only. A newer pre-release is mentioned, not installed.
+- On a pre-release you are offered newer pre-releases too, and the full release when it comes.
+- Nothing checks or updates by itself. That comes with the service and the tray icon.
+
+From a script:
+
+```
+SetupMenu.cmd -Action CheckUpdate
+SetupMenu.cmd -Action Update
+SetupMenu.cmd -Action Update -Tag v0.8.0-pre.1
+```
+
+`CheckUpdate` only looks: it changes nothing, needs no administrator rights, and ends with exit code 2 when an update is available and 0 when not. `Update` installs the newest release if it is newer and does nothing otherwise. `Update -Tag` installs exactly that release, whatever is installed now, so it also goes back to an older one.
+
+**From v0.8.0-pre.1**, which has no Update option: run the install command of the newer release, or unpack its zip and choose Install. Install replaces whatever is there.
 
 ## After a Windows update
 
@@ -116,6 +142,7 @@ What is proven, and what is not, as of v0.8.0-pre.1:
 | Changes found in pinned Windows files, on every change | 24 builds, Windows 10 1809 to Insider | 11 builds, Windows 10 1809 onward | 15 builds, Windows 10 to Windows 11 24H2 |
 | Installed from the release zip on a real Windows, then uninstalled | Every change and every release: Windows Server 2025 | By hand: Windows 10 LTSC 2021, 2026-12-25 | Every change and every release: Windows 11 |
 | Installed by the setup downloading the release itself | Every release | By hand, 2026-12-25 | Every release |
+| Updated in place with `-Action Update` | At each release, starting with the next one | By hand, 2026-12-25 | At each release, starting with the next one |
 | Two different users signed in over Remote Desktop at once | Shown with one at the console and one remote, 2026-12-20; two remote users not yet | Yes, 2026-12-25 | Not yet shown by a test |
 | In daily use | A Windows 11 Enterprise server since 2026-12-20 | No | No |
 
@@ -133,7 +160,7 @@ Roughly in this order:
 
 1. A Windows service that watches the engine, repairs its setting if Windows resets it, and falls back to stock when something is wrong.
 2. A check before you reboot: test a `termsrv.dll` that Windows Update has staged, before it goes live.
-3. A check for a newer release.
+3. An automatic check for a newer release (today the setup menu checks when you ask it to).
 4. One GUI with a tray icon: status, sessions, settings, logs, install and uninstall.
 
 The aims behind it:
@@ -216,7 +243,7 @@ powershell -ExecutionPolicy Bypass -File tests\Load-Check.ps1
 | `TermWrapTest/`, `UmWrapTest/` | Upstream's test harnesses. |
 | `zydis/` | [Zydis](https://github.com/zyantific/zydis) disassembler (git submodule). |
 | `setup/` | `SetupMenu.cmd`, the setup menu: one file that is both a `.cmd` to double-click and a PowerShell script. The same file is on `core-only` with TermWrap's names in its settings block. |
-| `tests/` | `Setup-Tests.ps1` (the setup, with the registry, services and system folders replaced by stand-ins), `Patch-Regression.ps1` (changed bytes against the builds pinned in `tests/corpus`, for all three wrappers and architectures), `Matcher-Tests.cpp` (about 2,000 generated code shapes for the register-independent changes), `Load-Check.ps1` (the built EndpWrap loaded into 64-bit and 32-bit processes), `Arm64-Check.ps1` (the same checks on an ARM64 machine). `Live-Install.ps1` runs `SetupMenu.cmd` for real, against the Remote Desktop service, and is for throwaway machines only. |
+| `tests/` | `Setup-Tests.ps1` (the setup, including version comparison and updating, with the registry, services, system folders and GitHub replaced by stand-ins), `Patch-Regression.ps1` (changed bytes against the builds pinned in `tests/corpus`, for all three wrappers and architectures), `Matcher-Tests.cpp` (about 2,000 generated code shapes for the register-independent changes), `Load-Check.ps1` (the built EndpWrap loaded into 64-bit and 32-bit processes), `Arm64-Check.ps1` (the same checks on an ARM64 machine). `Live-Install.ps1` runs `SetupMenu.cmd` for real, against the Remote Desktop service, and is for throwaway machines only. |
 | `Static.props` | Settings for the static build. |
 | `tools/Compatibility/` | The scheduled compatibility check that writes `COMPATIBILITY.md` and the table above. |
 | `tools/PatchCheck/` | `patchdiff`: shows exactly which bytes a wrapper changes in a DLL, without touching the running system. `loaddiff`: loads a built wrapper into a real process and shows what it changed there. |

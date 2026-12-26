@@ -17,6 +17,8 @@
              to test a release.
     -Source  passed on to the script (a folder with the dlls). Default: none.
     -Tag     passed on to the script: the release to download when it has no dlls beside it.
+    -UpdateTag  after the install, also run "-Action Update -Tag <this>" and check that the
+             release was installed over the first install, with the same parts. Downloads it.
 
     Run: powershell -ExecutionPolicy Bypass -File tests\Live-Install.ps1 -IUnderstand
 #>
@@ -28,6 +30,7 @@ param(
     [string]$Extras = 'Auto',
     [switch]$WithUmWrap,
     [string]$Tag,
+    [string]$UpdateTag,
     [string]$Repo = (Split-Path $PSScriptRoot -Parent)
 )
 $ErrorActionPreference = 'Stop'
@@ -157,6 +160,36 @@ exit 0
         if ($loadCode -eq 0 -and ($out -join ' ') -match 'EndpWrap\.dll' -and ($out -join ' ') -match 'rdpendp\.dll') { Pass "EndpWrap.dll loads in $($h[0]), and brings rdpendp.dll with it ($($out -join ' '))" }
         else { Fail "EndpWrap.dll in $($h[0]): $($out -join ' ')" }
     }
+}
+
+if ($UpdateTag) {
+    "`n=== Update to $UpdateTag"
+    $umKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\UmRdpService\Parameters'
+    $tcpKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
+    $umBefore = [string](Get-Raw $umKey 'ServiceDll')
+    $audioBefore = [string](Get-Raw $tcpKey 'AudioEnumeratorDll')
+    $listenBefore = @(Get-NetTCPConnection -State Listen -LocalPort 3389 -ErrorAction SilentlyContinue).Count -gt 0
+    $code = Invoke-Setup '-Action CheckUpdate'
+    if ($code -eq 0 -or $code -eq 2) { Pass "CheckUpdate answered (exit code ${code}: $(if ($code -eq 2) { 'an update is available' } else { 'nothing newer' }))" } else { Fail "CheckUpdate failed (exit code $code)" }
+    $code = Invoke-Setup "-Action Update -Tag '$UpdateTag'"
+    if ($code -ne 0) { Fail "the setup script reported a failed update (exit code $code)" } else { Pass 'the setup script reports a successful update' }
+    $dll = Get-Raw $params 'ServiceDll'
+    if ($dll -match 'TermWrap\.dll$') { Pass "ServiceDll = $dll" } else { Fail "ServiceDll is $dll after the update" }
+    $path = [Environment]::ExpandEnvironmentVariables([string]$dll)
+    $ver = if (Test-Path -LiteralPath $path) { ([string](Get-Item -LiteralPath $path).VersionInfo.ProductVersion).Trim() } else { 'no file' }
+    if ($ver -eq $UpdateTag) { Pass "the installed engine says it is $ver" } else { Fail "the installed engine says it is $ver, not $UpdateTag" }
+    $svc = Get-CimInstance Win32_Service -Filter "Name='TermService'"
+    $loaded = @()
+    if ($svc.ProcessId) { $loaded = @(Get-Process -Id $svc.ProcessId -Module -ErrorAction SilentlyContinue | Where-Object { $_.ModuleName -ieq 'TermWrap.dll' }) }
+    if ($svc.State -eq 'Running' -and $loaded.Count) { Pass "TermService is running with TermWrap.dll loaded (PID $($svc.ProcessId))" } else { Fail "after the update TermService is $($svc.State), TermWrap.dll loaded: $([bool]$loaded.Count)" }
+    $deadline = (Get-Date).AddSeconds($(if ($listenBefore) { 30 } else { 0 }))
+    do { $listening = @(Get-NetTCPConnection -State Listen -LocalPort 3389 -ErrorAction SilentlyContinue).Count -gt 0; if (-not $listening) { Start-Sleep -Seconds 2 } } until ($listening -or (Get-Date) -gt $deadline)
+    if (-not $listenBefore) { "  (Remote Desktop was not listening on port 3389 before the update either: not checked)" }
+    elseif ($listening) { Pass 'Remote Desktop is listening' } else { Fail 'Remote Desktop is not listening after the update' }
+    $umAfter = [string](Get-Raw $umKey 'ServiceDll')
+    $audioAfter = [string](Get-Raw $tcpKey 'AudioEnumeratorDll')
+    if ($umAfter -eq $umBefore -and $audioAfter -eq $audioBefore) { Pass "the same parts are installed as before (UmRdpService: $umAfter; audio: $audioAfter)" }
+    else { Fail "the parts changed. UmRdpService: $umBefore -> $umAfter; audio: $audioBefore -> $audioAfter" }
 }
 
 "`n=== Uninstall"
