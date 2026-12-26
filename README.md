@@ -78,12 +78,16 @@ To check a download: the SHA-256 of the zip is on its release page, and each rel
 
 ## Updating TermServ Manager
 
-Every file says which release it is. Each DLL carries the release tag as its product version (right-click, Properties, Details) and the commit it was built from, and `SetupMenu.cmd` carries the tag of the release it came with. The setup menu and the Status page show the installed version.
+Every file says what it is. Each DLL of a release carries the release tag as its product version (right-click, Properties, Details) and the commit it was built from, and `SetupMenu.cmd` carries the tag of the release it came with. The setup menu and the Status page show the installed version.
+
+A build that is not a release (one you built yourself, or a test build) is a **development build**. It says so: its product version is not a release tag but how far it is from one, for example `v0.8.0-7-g306b5f12`. Development builds are outside the release numbering.
 
 **Update** (option 5, in releases after v0.8.0-pre.1) asks GitHub which releases exist and compares the newest with what is installed. If there is a newer one, it asks first, then downloads it, checks its SHA-256 and lets the new release's own `SetupMenu.cmd` install it over the old one. UmWrap and EndpWrap stay installed if they were, and are not added if they were not. Like Install, it restarts the Remote Desktop service, so Remote Desktop sessions are disconnected for a moment.
 
-- On a full release you are offered full releases only. A newer pre-release is mentioned, not installed.
-- On a pre-release you are offered newer pre-releases too, and the full release when it comes.
+What counts as newer:
+
+- **A release is installed:** a release with a higher version number. A pre-release is mentioned, not installed (unless you are on a pre-release yourself).
+- **A development build is installed:** the newest release, if it was published after your build was made. If your build is the more recent of the two, there is nothing newer. The number in the build's name plays no part.
 - Nothing checks or updates by itself. That comes with the service and the tray icon.
 
 From a script:
@@ -243,7 +247,7 @@ powershell -ExecutionPolicy Bypass -File tests\Load-Check.ps1
 | `TermWrapTest/`, `UmWrapTest/` | Upstream's test harnesses. |
 | `zydis/` | [Zydis](https://github.com/zyantific/zydis) disassembler (git submodule). |
 | `setup/` | `SetupMenu.cmd`, the setup menu: one file that is both a `.cmd` to double-click and a PowerShell script. The same file is on `core-only` with TermWrap's names in its settings block. |
-| `tests/` | `Setup-Tests.ps1` (the setup, including version comparison and updating, with the registry, services, system folders and GitHub replaced by stand-ins), `Patch-Regression.ps1` (changed bytes against the builds pinned in `tests/corpus`, for all three wrappers and architectures), `Matcher-Tests.cpp` (about 2,000 generated code shapes for the register-independent changes), `Load-Check.ps1` (the built EndpWrap loaded into 64-bit and 32-bit processes), `Arm64-Check.ps1` (the same checks on an ARM64 machine). `Live-Install.ps1` runs `SetupMenu.cmd` for real, against the Remote Desktop service, and is for throwaway machines only. |
+| `tests/` | `Setup-Tests.ps1` (the setup, including version comparison, development builds and updating, with the registry, services, system folders and GitHub replaced by stand-ins), `Patch-Regression.ps1` (changed bytes against the builds pinned in `tests/corpus`, for all three wrappers and architectures), `Matcher-Tests.cpp` (about 2,000 generated code shapes for the register-independent changes), `Load-Check.ps1` (the built EndpWrap loaded into 64-bit and 32-bit processes), `Arm64-Check.ps1` (the same checks on an ARM64 machine). `Live-Install.ps1` runs `SetupMenu.cmd` for real, against the Remote Desktop service, and is for throwaway machines only. |
 | `Static.props` | Settings for the static build. |
 | `tools/Compatibility/` | The scheduled compatibility check that writes `COMPATIBILITY.md` and the table above. |
 | `tools/PatchCheck/` | `patchdiff`: shows exactly which bytes a wrapper changes in a DLL, without touching the running system. `loaddiff`: loads a built wrapper into a real process and shows what it changed there. |

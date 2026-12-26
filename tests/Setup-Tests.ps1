@@ -205,15 +205,21 @@ Check 'a release is newer than a pre-release of an earlier version' ((Compare-Ve
 Check 'the same version is the same; v0.7 counts as v0.7.0' ((Compare-Version 'v0.8.0' 'v0.8.0') -eq 0 -and (Compare-Version 'v0.7' 'v0.7.0') -eq 0)
 Check 'a name that is no version cannot be compared' ($null -eq (Compare-Version 'Unknown' 'v0.8.0') -and $null -eq (Compare-Version 'v0.8.0' 'nightly'))
 $v = Get-DllVersion (Join-Path $static64 'TermWrap.dll')
-# The tag is "Unknown" where the build had no tags to look at (a branch build in CI)
-Check 'a built dll says which release and commit it is' (($v.Tag -match '^v\d' -or $v.Tag -eq 'Unknown') -and $v.Commit -match '^[0-9a-f]{8}$')
+# Built from a tag it is that tag; otherwise "v1.2.3-4-gabcdef12", or "Unknown" where the build
+# had no tags to look at (a branch build in CI)
+Check 'a built dll says what it was built from, and the commit' (($v.Tag -match '^v\d' -or $v.Tag -eq 'Unknown') -and $v.Commit -match '^[0-9a-f]{8}$')
+Check 'and when it was built' ($v.Built -is [DateTime] -and $v.Built -gt [DateTime]::UtcNow.AddYears(-1) -and $v.Built -le [DateTime]::UtcNow.AddDays(1))
+Check 'the name of a development build is not a version' ($null -eq (ConvertTo-Version 'v0.8.0-3-gabcdef12') -and $null -eq (ConvertTo-Version 'v0.8.0-pre.1-12-g0123abcd') -and $null -ne (ConvertTo-Version 'v0.8.0-pre.1'))
+$t = New-Object DateTime 2026, 12, 25, 20, 27, 40, ([DateTimeKind]::Utc)
+Check 'dates from GitHub are read as UTC, in both forms it uses' ((ConvertTo-UtcDate '2026-12-25T20:27:40Z') -eq $t -and (ConvertTo-UtcDate 'Fri, 25 Dec 2026 20:27:40 GMT') -eq $t -and $null -eq (ConvertTo-UtcDate '') -and $null -eq (ConvertTo-UtcDate 'soon'))
 Check 'a missing dll has no version' ($null -eq (Get-DllVersion (Join-Path $tmp 'nothing.dll')))
 
 Microsoft.PowerShell.Utility\Write-Host 'R: is there an update?'
 function Get-ReleaseTags { $global:Asked++; return $global:Releases }
-function Get-InstalledVersion { if ($global:Installed) { [pscustomobject]@{ Tag = $global:Installed; Commit = '0badc0de' } } }
-function Rel([string]$t, [bool]$pre = $false) { [pscustomobject]@{ Tag = $t; Pre = $pre } }
-function State([string]$installed, $releases) { $global:Installed = $installed; $global:Releases = @($releases); $global:Asked = 0; return Get-UpdateState }
+function Day([string]$d) { if ($d) { return [DateTime]::SpecifyKind([DateTime]::ParseExact($d, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture), [DateTimeKind]::Utc) } }
+function Get-InstalledVersion { if ($global:Installed) { [pscustomobject]@{ Tag = $global:Installed; Commit = '0badc0de'; Built = (Day $global:Built); IsRelease = [bool](ConvertTo-Version $global:Installed) } } }
+function Rel([string]$t, [bool]$pre = $false, [string]$published = '') { [pscustomobject]@{ Tag = $t; Pre = $pre; Published = (Day $published) } }
+function State([string]$installed, $releases, [string]$built = '') { $global:Installed = $installed; $global:Built = $built; $global:Releases = @($releases); $global:Asked = 0; return Get-UpdateState }
 $s = State '' @(Rel 'v0.8.0')
 Check 'nothing installed: says so, and does not ask GitHub' ($s.Result -eq 'NotInstalled' -and $global:Asked -eq 0)
 $s = State 'v0.8.0-pre.1' @((Rel 'v0.8.0-pre.1' $true), (Rel 'v0.8.0-pre.2' $true))
@@ -230,8 +236,28 @@ $s = State 'v0.9.0' @((Rel 'v0.8.0'), (Rel 'v0.8.1'))
 Check 'an install newer than every release is left alone' ($s.Result -eq 'UpToDate')
 $s = State 'v0.7' @((Rel 'v0.8.0-pre.1' $true))
 Check 'no full release yet: says so and names the pre-release' ($s.Result -eq 'NoRelease' -and $s.NewerPre -eq 'v0.8.0-pre.1')
-$s = State 'Unknown' @((Rel 'v0.8.0'), (Rel 'v0.9.0-pre.1' $true))
-Check 'a build with no version: cannot be compared, the newest of all is named' ($s.Result -eq 'Unknown' -and $s.Newest -eq 'v0.9.0-pre.1')
+$s = State 'v0.9.0' @((Rel 'v0.9.0' $false '2026-03-01')) '2026-01-01'
+Check 'a build of a release is compared by version, whatever the dates say' ($s.Result -eq 'UpToDate')
+
+Microsoft.PowerShell.Utility\Write-Host 'T: a development build is compared by date, not by number'
+$s = State 'v0.7-34-g45e86244' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-06-01'
+Check 'built before the newest release was published: the release is newer' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0' -and -not $s.IsRelease)
+$s = State 'v0.7-34-g45e86244' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-08-01'
+Check 'built after it: nothing newer' ($s.Result -eq 'UpToDate')
+$s = State 'v0.9.0-3-gabcdef12' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-06-01'
+Check 'the number in its name does not count: an older build named after a higher tag still gets the release' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0')
+$s = State 'v0.8.0-3-gabcdef12' @((Rel 'v0.8.0' $false '2026-07-01'), (Rel 'v0.9.0' $false '2026-09-01'), (Rel 'v0.8.1' $false '2026-10-01')) '2026-09-15'
+Check 'it is compared with the highest release, not the one published last' ($s.Result -eq 'UpToDate' -and $s.Newest -eq 'v0.9.0')
+$s = State 'Unknown' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-06-01'
+Check 'a build that names no tag at all is a development build too' ($s.Result -eq 'Newer' -and -not $s.IsRelease)
+$s = State 'v0.8.0-3-gabcdef12' @((Rel 'v0.8.0' $false '2026-07-01'))
+Check 'a build without a date: cannot be told' ($s.Result -eq 'Unknown' -and $s.Newest -eq 'v0.8.0')
+$s = State 'v0.8.0-3-gabcdef12' @((Rel 'v0.8.0')) '2026-06-01'
+Check 'a release without a date: cannot be told' ($s.Result -eq 'Unknown')
+$s = State 'v0.8.0-3-gabcdef12' @((Rel 'v0.8.0-pre.1' $true '2026-07-01')) '2026-06-01'
+Check 'only a pre-release exists: no release to move to, the pre-release is named' ($s.Result -eq 'NoRelease' -and $s.NewerPre -eq 'v0.8.0-pre.1')
+$s = State 'v0.8.0-3-gabcdef12' @((Rel 'v0.8.0' $false '2026-07-01'), (Rel 'v0.9.0-pre.1' $true '2026-07-15')) '2026-08-01'
+Check 'a pre-release older than the build is not named' ($s.Result -eq 'UpToDate' -and -not $s.NewerPre)
 
 Microsoft.PowerShell.Utility\Write-Host 'S: the update itself (the release is a stand-in that writes down how it was called)'
 $fake = Join-Path $tmp 'release'; New-Item -ItemType Directory -Force -Path $fake | Out-Null
@@ -265,9 +291,17 @@ Main 'Update'
 Check 'already the newest: nothing is fetched, and that is a success' ($null -eq $global:Fetched -and $State.ExitCode -eq 0)
 Main 'Update' 'v0.8.0-pre.1'
 Check 'a release named with -Tag is installed even when it is older' ($global:Fetched -eq 'v0.8.0-pre.1' -and $State.InstallOk -eq $true -and $State.ExitCode -eq 0)
-[void](State 'Unknown' @((Rel 'v0.8.0')))
+[void](State 'v0.7-34-g45e86244' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-06-01')
 Main 'Update'
-Check 'a build with no version is not replaced without -Tag' ($null -eq $global:Fetched -and $State.ExitCode -eq 2)
+Check 'a development build older than the release is updated to it' ($global:Fetched -eq 'v0.8.0' -and $State.ExitCode -eq 0)
+Main 'CheckUpdate'
+Check 'and CheckUpdate says so (exit code 2)' ($State.ExitCode -eq 2)
+[void](State 'v0.7-34-g45e86244' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-08-01')
+Main 'Update'
+Check 'a development build newer than the release is left alone' ($null -eq $global:Fetched -and $State.ExitCode -eq 0)
+[void](State 'v0.7-34-g45e86244' @((Rel 'v0.8.0')) '2026-06-01')
+Main 'Update'
+Check 'when it cannot be told which is newer, nothing is replaced without -Tag' ($null -eq $global:Fetched -and $State.ExitCode -eq 2)
 [void](State '' @((Rel 'v0.8.0')))
 Main 'Update'
 Check 'not installed: Update refuses' ($null -eq $global:Fetched -and $State.ExitCode -eq 1)

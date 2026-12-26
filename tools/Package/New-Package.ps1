@@ -10,8 +10,8 @@
     from the settings block of setup\SetupMenu.cmd (ReleaseZip), which is also where the script
     looks when it installs from the internet.
 
-    Every dll is checked before it goes in: right architecture, and no dll of its own to install
-    (the static build). A missing or wrong file stops the packaging, unless -Architectures names
+    Every dll is checked before it goes in: right architecture, no dll of its own to install
+    (the static build), and for a release (-Version v1.2.3) a product version that is that tag. A missing or wrong file stops the packaging, unless -Architectures names
     fewer architectures (for a local trial without an ARM64 build).
 
     Run: powershell -ExecutionPolicy Bypass -File tools\Package\New-Package.ps1 -Parts <folders> -Out <folder>
@@ -58,6 +58,12 @@ foreach ($arch in $Architectures) {
         $imports = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($found))
         foreach ($dep in 'Zydis.dll', 'VCRUNTIME') {
             if ($imports.IndexOf($dep, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $problems += "$name needs $dep (not the static build)" }
+        }
+        # A release must be made of builds of exactly its tag: the dll's product version is what
+        # the setup script later compares with the releases to decide about an update.
+        if ($Version -match '^v\d[\w.-]*$') {
+            $says = ([string](Get-Item -LiteralPath $found).VersionInfo.ProductVersion).Trim()
+            if ($says -ne $Version) { $problems += "$name says it is '$says', not $Version (it was not built from the tag)" }
         }
         Copy-Item -LiteralPath $found -Destination (Join-Path $stage $name)
     }
