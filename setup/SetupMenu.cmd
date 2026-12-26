@@ -39,6 +39,9 @@
     release named by -Tag, whatever is installed) and lets that release's own SetupMenu.cmd install
     it, with the same parts as now. CheckUpdate only says what it found and changes nothing; its
     exit code is 2 when an update is available, 0 when not.
+    "Newer" is decided by version for a build of a release. A development build has no place in
+    the release numbering: for it the newest release is newer when that release was published
+    after the build was made, and not otherwise.
 
 .PARAMETER Source
     Folder with the dlls. Accepted names: TermWrap-x64.dll (as in a release), TermWrap.dll, or
@@ -387,7 +390,7 @@ function Show-Summary {
     $listen = Test-Listener
     Write-Host ("  Engine         : {0}" -f (Get-Engine $dll))
     $ver = Get-InstalledVersion
-    if ($ver) { Write-Host ("  Version        : {0}" -f $ver.Tag) }
+    if ($ver) { Write-Host ("  Version        : {0}" -f (Format-Version $ver)) }
     $line = "  Remote Desktop : {0}, service {1}, {2}" -f $(if ($rdp) { 'on' } else { 'OFF' }), $svc.Status.ToString().ToLower(),
         $(if ($listen) { "listening on port $(Get-RdpPort)" } else { 'NOT listening' })
     if ($rdp -and -not $listen) { Write-Host $line -ForegroundColor Yellow } else { Write-Host $line }
@@ -409,7 +412,7 @@ function Show-Status {
     Write-Host ("Windows          : {0} ({1})" -f $ed.Name, $ed.EditionId)
     Write-Host ("Engine           : {0}" -f (Get-Engine $s.TermServiceDll))
     $ver = Get-InstalledVersion
-    if ($ver) { Write-Host ("Version          : {0} (built from commit {1})" -f $ver.Tag, $ver.Commit) }
+    if ($ver) { Write-Host ("Version          : {0} (commit {1})" -f (Format-Version $ver), $ver.Commit) }
     if ($ReleaseTag) { Write-Host ("This setup file  : {0}" -f $ReleaseTag) }
     Write-Host ("TermService      : {0} (PID {1}), ServiceDll = {2}" -f $svc.State, $svc.ProcessId, $s.TermServiceDll)
     Write-Host ("Loaded wrapper   : {0}" -f $(if ($loaded.Count) { $loaded -join '; ' } else { 'none' }))
@@ -871,7 +874,7 @@ function Invoke-Install {
     $plan = Get-Plan $src
     Test-Source $src
     $new = Get-DllVersion $src.TermWrap
-    Write-Step "Installing $(if ($new -and $new.Tag) { "$($new.Tag) " })from $($src.Dir) ($($src.Arch))"
+    Write-Step "Installing $(if ($new -and $new.Tag) { "$(Format-Version $new) " })from $($src.Dir) ($($src.Arch))"
     foreach ($n in $plan.Notes) { Write-Bad $n }
 
     # Work from a private copy: the source may sit inside a folder that Clean removes
@@ -1014,12 +1017,37 @@ function Show-SettingsMenu {
 # ---------------------------------------------------------------------------------------------
 # Versions and updates
 # ---------------------------------------------------------------------------------------------
+function Get-PeBuildTime([string]$Path) {
+    # When the dll was built, from its header (UTC). $null when the header holds no real time.
+    $b = [IO.File]::ReadAllBytes($Path)
+    if ($b.Length -lt 0x40 -or $b[0] -ne 0x4D -or $b[1] -ne 0x5A) { return $null }
+    $pe = [BitConverter]::ToInt32($b, 0x3C)
+    if ($pe -lt 0 -or $pe + 12 -gt $b.Length) { return $null }
+    $t = (New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)).AddSeconds([BitConverter]::ToUInt32($b, $pe + 8))
+    if ($t.Year -lt 2020 -or $t -gt [DateTime]::UtcNow.AddDays(1)) { return $null }
+    return $t
+}
+
 function Get-DllVersion([string]$Path) {
-    # Every dll says which release it was built for (its product version is the release tag) and
-    # from which commit. A build that is not a release says so: "v1.2.3-4-gabc1234" or "dev-...".
+    # Every dll says what it is. A build of a release has that release's tag as its product version
+    # (v1.2.3). Any other build, a development build, has something else there: how far it is from
+    # the nearest tag (v1.2.3-4-gabcdef12), or "Unknown". The file version string is the commit.
     if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
     $v = (Get-Item -LiteralPath $Path).VersionInfo
-    [pscustomobject]@{ Tag = ([string]$v.ProductVersion).Trim(); Commit = ([string]$v.FileVersion).Trim() }
+    $tag = ([string]$v.ProductVersion).Trim()
+    [pscustomobject]@{
+        Tag       = $tag
+        Commit    = ([string]$v.FileVersion).Trim()
+        Built     = Get-PeBuildTime $Path
+        IsRelease = [bool](ConvertTo-Version $tag)
+    }
+}
+
+function Format-Day($Date) { if ($Date) { return $Date.ToString('yyyy-MM-dd') }; return 'an unknown date' }
+
+function Format-Version($v) {
+    if ($v.IsRelease) { return $v.Tag }
+    return "development build of $(Format-Day $v.Built), $($v.Tag)"
 }
 
 function Test-EngineInstalled {
@@ -1039,8 +1067,8 @@ function Get-InstalledExtras {
 }
 
 function ConvertTo-Version([string]$Tag) {
-    # v1.2.3 or v1.2.3-pre.4 (v1.2 counts as v1.2.0). Anything else, such as the name of a
-    # development build, is $null: it cannot be compared.
+    # v1.2.3 or v1.2.3-pre.4 (v1.2 counts as v1.2.0). Anything else is not the name of a release
+    # and gives $null: a development build, which has no place in the release numbering.
     if ($Tag -notmatch '^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.]+))?$') { return $null }
     $patch = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
     [pscustomobject]@{ Numbers = @([int]$Matches[1], [int]$Matches[2], $patch); Pre = [string]$Matches[4] }
@@ -1074,20 +1102,30 @@ function Compare-Version([string]$A, [string]$B) {
     return 0
 }
 
+function ConvertTo-UtcDate($Value) {
+    if ($Value -is [DateTime]) { return $Value.ToUniversalTime() }
+    $date = [DateTime]::MinValue
+    if ($Value -and [DateTime]::TryParse([string]$Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$date)) { return $date }
+    return $null
+}
+
 function Get-ReleaseTags {
-    # The published releases of $ReleaseRepo, each marked as a pre-release or not
+    # The published releases of $ReleaseRepo: tag, pre-release or not, and when it was published (UTC)
     $oldProgress = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         try {
             $list = Invoke-RestMethod -Uri "https://api.github.com/repos/$ReleaseRepo/releases?per_page=30" -Headers @{ 'User-Agent' = 'SetupMenu'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 20
-            return @($list | Where-Object { -not $_.draft } | ForEach-Object { [pscustomobject]@{ Tag = [string]$_.tag_name; Pre = [bool]$_.prerelease } })
+            return @($list | Where-Object { -not $_.draft } | ForEach-Object {
+                [pscustomobject]@{ Tag = [string]$_.tag_name; Pre = [bool]$_.prerelease; Published = (ConvertTo-UtcDate $_.published_at) }
+            })
         } catch {
             $why = $_.Exception.Message
         }
         # GitHub limits how often that list may be asked for from one address. The newest full
-        # release needs no list: its address redirects to the page of that release.
+        # release needs no list: its address redirects to the page of that release, and the date
+        # of its checksum file stands in for the date of the release.
         try {
             $req = [Net.WebRequest]::Create("https://github.com/$ReleaseRepo/releases/latest")
             $req.AllowAutoRedirect = $false
@@ -1097,7 +1135,20 @@ function Get-ReleaseTags {
             $resp = $req.GetResponse()
             $location = [string]$resp.Headers['Location']
             $resp.Close()
-            if ($location -match '/releases/tag/([^/?#]+)$') { return @([pscustomobject]@{ Tag = [uri]::UnescapeDataString($Matches[1]); Pre = $false }) }
+            if ($location -match '/releases/tag/([^/?#]+)$') {
+                $tag = [uri]::UnescapeDataString($Matches[1])
+                $published = $null
+                try {
+                    $req = [Net.WebRequest]::Create("https://github.com/$ReleaseRepo/releases/download/$tag/$ReleaseZip.sha256")
+                    $req.Method = 'HEAD'
+                    $req.Timeout = 20000
+                    $req.UserAgent = 'SetupMenu'
+                    $resp = $req.GetResponse()
+                    $published = ConvertTo-UtcDate ([string]$resp.Headers['Last-Modified'])
+                    $resp.Close()
+                } catch { }
+                return @([pscustomobject]@{ Tag = $tag; Pre = $false; Published = $published })
+            }
         } catch { }
         throw "Could not ask GitHub for the releases of $ReleaseRepo ($why)."
     } finally {
@@ -1116,38 +1167,70 @@ function Select-NewestTag($Releases, [bool]$IncludePre) {
     return $best
 }
 
+function Get-ReleaseDate($Releases, [string]$Tag) {
+    foreach ($r in @($Releases)) { if ($r.Tag -eq $Tag) { return $r.Published } }
+    return $null
+}
+
 function Get-UpdateState {
     # What is installed, what the newest release is, and what follows from that:
-    #   NotInstalled | NoRelease | Unknown (a development build is installed) | UpToDate | Newer
+    #   NotInstalled | NoRelease | UpToDate | Newer | Unknown (a development build, and a date is missing)
+    # A build of a release is compared by version. A development build is outside the release
+    # numbering: the newest release is newer when it was published after that build was made.
     # NewerPre: a pre-release newer than both. It is named, never installed without being asked for.
-    $s = [pscustomobject]@{ Installed = $null; Commit = $null; Newest = $null; NewerPre = $null; Result = 'NotInstalled' }
+    $s = [pscustomobject]@{ Installed = $null; Commit = $null; Built = $null; IsRelease = $false; Newest = $null; NewestDate = $null; NewerPre = $null; Result = 'NotInstalled' }
     $installed = Get-InstalledVersion
     if (-not $installed) { return $s }
     $s.Installed = $installed.Tag
     $s.Commit = $installed.Commit
-    $known = [bool](ConvertTo-Version $installed.Tag)
+    $s.Built = $installed.Built
+    $s.IsRelease = [bool]$installed.IsRelease
     $releases = @(Get-ReleaseTags)
-    # Someone on a pre-release is offered pre-releases too; someone on a release only releases
-    $onPre = (-not $known) -or ($installed.Tag -match '-')
-    $s.Newest = Select-NewestTag $releases $onPre
-    if (-not $onPre) {
-        $pre = Select-NewestTag $releases $true
-        if ($pre -and $pre -ne $s.Newest -and (Compare-Version $pre $installed.Tag) -gt 0) { $s.NewerPre = $pre }
+    if ($s.IsRelease) {
+        # Someone on a pre-release is offered pre-releases too; someone on a release only releases
+        $onPre = $installed.Tag -match '-'
+        $s.Newest = Select-NewestTag $releases $onPre
+        if (-not $onPre) {
+            $pre = Select-NewestTag $releases $true
+            if ($pre -and $pre -ne $s.Newest -and (Compare-Version $pre $installed.Tag) -gt 0) { $s.NewerPre = $pre }
+        }
+        $s.NewestDate = Get-ReleaseDate $releases $s.Newest
+        if (-not $s.Newest) { $s.Result = 'NoRelease' }
+        elseif ((Compare-Version $s.Newest $installed.Tag) -gt 0) { $s.Result = 'Newer' }
+        else { $s.Result = 'UpToDate' }
+        return $s
     }
+    $s.Newest = Select-NewestTag $releases $false
+    $s.NewestDate = Get-ReleaseDate $releases $s.Newest
+    $pre = Select-NewestTag $releases $true
+    if ($pre -and $pre -ne $s.Newest -and $s.Built -and (Get-ReleaseDate $releases $pre) -gt $s.Built) { $s.NewerPre = $pre }
     if (-not $s.Newest) { $s.Result = 'NoRelease' }
-    elseif (-not $known) { $s.Result = 'Unknown' }
-    elseif ((Compare-Version $s.Newest $installed.Tag) -gt 0) { $s.Result = 'Newer' }
+    elseif (-not $s.Built -or -not $s.NewestDate) { $s.Result = 'Unknown' }
+    elseif ($s.NewestDate -gt $s.Built) { $s.Result = 'Newer' }
     else { $s.Result = 'UpToDate' }
     return $s
 }
 
 function Show-UpdateState($s) {
+    $what = $s.Installed
+    if ($s.Result -ne 'NotInstalled' -and -not $s.IsRelease) { $what = "a development build of $(Format-Day $s.Built) ($($s.Installed), commit $($s.Commit))" }
+    $release = "$($s.Newest)$(if ($s.NewestDate) { " of $(Format-Day $s.NewestDate)" })"
     switch ($s.Result) {
         'NotInstalled' { Write-Host "$ProductName is not installed on this computer. Use Install." }
-        'NoRelease'    { Write-Host "Installed: $($s.Installed). https://github.com/$ReleaseRepo has no full release yet." }
-        'Unknown'      { Write-Bad "Installed: $($s.Installed), built from commit $($s.Commit). That is not a release, so it cannot be compared. The newest release is $($s.Newest)." }
-        'UpToDate'     { Write-Ok "Installed: $($s.Installed). That is the newest release." }
-        'Newer'        { Write-Bad "Installed: $($s.Installed). A newer release is available: $($s.Newest)." }
+        'NoRelease'    { Write-Host "Installed: $what. https://github.com/$ReleaseRepo has no full release yet." }
+        'Unknown'      {
+            $why = if (-not $s.Built) { 'the build does not say when it was made' } else { 'GitHub did not say when the release was published' }
+            Write-Bad "Installed: $what. The newest release is $release, but which of the two is newer cannot be told: $why."
+            Write-Host "To install the release anyway: $ScriptName -Action Update -Tag $($s.Newest)"
+        }
+        'UpToDate'     {
+            if ($s.IsRelease) { Write-Ok "Installed: $what. That is the newest release." }
+            else { Write-Ok "Installed: $what. It was made after the newest release, $release, so there is nothing newer." }
+        }
+        'Newer'        {
+            if ($s.IsRelease) { Write-Bad "Installed: $what. A newer release is available: $release." }
+            else { Write-Bad "Installed: $what. Release $release was published after it, so it counts as newer." }
+        }
     }
     if ($s.NewerPre) { Write-Host "There is a newer pre-release, $($s.NewerPre). To try it: $ScriptName -Action Update -Tag $($s.NewerPre)" }
 }
@@ -1321,7 +1404,7 @@ function Invoke-Main {
                         Invoke-Update $s.Newest
                         if (-not $State.InstallOk) { $State.ExitCode = 1 }
                     } elseif ($s.Result -eq 'Unknown') {
-                        Write-Bad "Nothing was changed. To put a release in place of this build: -Action Update -Tag $($s.Newest)"
+                        Write-Bad 'Nothing was changed.'
                         $State.ExitCode = 2
                     } elseif ($s.Result -eq 'NotInstalled') { $State.ExitCode = 1 }
                 }
