@@ -285,7 +285,9 @@ jobs:
 
           SHA-256 of ``$($zip.Name)``: ``$hash``
 
-          This build was installed and uninstalled from this very zip on Windows Server 2025 (x64) and Windows 11 (ARM64) before it was published. The 32-bit files are tested against Microsoft's 32-bit Windows 10 files, but have not been installed on a 32-bit Windows.
+          This build was installed and uninstalled from this very zip on Windows Server 2025 (x64) and Windows 11 (ARM64) before it was published. The 32-bit files are checked against Microsoft's 32-bit Windows 10 files on every build. They are installed on a real 32-bit Windows by hand; the [README](https://github.com/$repo#how-it-is-tested) says when that was last done.
+
+          > Unofficial. Not affiliated with Microsoft. Using more than one Remote Desktop session at a time on Windows 10 or 11 is outside Microsoft's licence terms; that is your decision to make.
           "@ -replace '(?m)^          ', ''
           Set-Content notes.md $notes -Encoding utf8
           $flags = @('--title', $tag, '--notes-file', 'notes.md', '--verify-tag')
