@@ -9,7 +9,7 @@ Windows 10 and 11 normally allow one Remote Desktop session: a second person sig
 [![Build and test](https://github.com/iamromulan/TermServ-Manager/actions/workflows/build.yml/badge.svg)](https://github.com/iamromulan/TermServ-Manager/actions/workflows/build.yml)
 [![Compatibility check](https://github.com/iamromulan/TermServ-Manager/actions/workflows/compatibility.yml/badge.svg)](https://github.com/iamromulan/TermServ-Manager/actions/workflows/compatibility.yml)
 
-**Current version: [v0.8.0-pre.1](https://github.com/iamromulan/TermServ-Manager/releases/tag/v0.8.0-pre.1), a pre-release.** The engine and the setup are finished and tested. The background service and the GUI that give the project its name are not built yet ([what is planned](#what-is-planned)).
+**Current version: [v0.8.0-pre.2](https://github.com/iamromulan/TermServ-Manager/releases/tag/v0.8.0-pre.2), a pre-release.** The engine and the setup are finished and tested. The background service and the GUI that give the project its name are not built yet ([what is planned](#what-is-planned)).
 
 ## What you get
 
@@ -25,7 +25,7 @@ Windows 10 and 11 normally allow one Remote Desktop session: a second person sig
 **From the internet.** Open PowerShell and paste:
 
 ```
-irm https://github.com/iamromulan/TermServ-Manager/releases/download/v0.8.0-pre.1/SetupMenu.cmd | iex
+irm https://github.com/iamromulan/TermServ-Manager/releases/download/v0.8.0-pre.2/SetupMenu.cmd | iex
 ```
 
 It asks for administrator rights, downloads `TermServ-Manager.zip` from that release, checks its SHA-256 and opens the setup menu.
@@ -45,8 +45,6 @@ Either way:
    5) Update
    6) Exit
    ```
-
-   (Update is new after v0.8.0-pre.1, whose menu ends with 5) Exit.)
 
 3. Choose **2**. It says what it will install and asks you to type `YES`, because the Remote Desktop service restarts and every Remote Desktop session is disconnected for about half a minute. Programs in those sessions keep running.
 
@@ -82,7 +80,7 @@ Every file says what it is. Each DLL of a release carries the release tag as its
 
 A build that is not a release (one you built yourself, or a test build) is a **development build**. It says so: its product version is not a release tag but how far it is from one, for example `v0.8.0-7-g306b5f12`. Development builds are outside the release numbering.
 
-**Update** (option 5, in releases after v0.8.0-pre.1) asks GitHub which releases exist and compares the newest with what is installed. If there is a newer one, it asks first, then downloads it, checks its SHA-256 and lets the new release's own `SetupMenu.cmd` install it over the old one. UmWrap and EndpWrap stay installed if they were, and are not added if they were not. Like Install, it restarts the Remote Desktop service, so Remote Desktop sessions are disconnected for a moment.
+**Update** (option 5) asks GitHub which releases exist and compares the newest with what is installed. If there is a newer one, it asks first, then downloads it, checks its SHA-256 and lets the new release's own `SetupMenu.cmd` install it over the old one. UmWrap and EndpWrap stay installed if they were, and are not added if they were not. Like Install, it restarts the Remote Desktop service, so Remote Desktop sessions are disconnected for a moment.
 
 What counts as newer:
 
@@ -95,12 +93,12 @@ From a script:
 ```
 SetupMenu.cmd -Action CheckUpdate
 SetupMenu.cmd -Action Update
-SetupMenu.cmd -Action Update -Tag v0.8.0-pre.1
+SetupMenu.cmd -Action Update -Tag v0.8.0-pre.2
 ```
 
 `CheckUpdate` only looks: it changes nothing, needs no administrator rights, and ends with exit code 2 when an update is available and 0 when not. `Update` installs the newest release if it is newer and does nothing otherwise. `Update -Tag` installs exactly that release, whatever is installed now, so it also goes back to an older one.
 
-**From v0.8.0-pre.1**, which has no Update option: run the install command of the newer release, or unpack its zip and choose Install. Install replaces whatever is there.
+**From v0.8.0-pre.1** (withdrawn), which has no Update option: run the install command above, or unpack the new zip and choose Install. Install replaces whatever is there.
 
 ## After a Windows update
 
@@ -139,14 +137,14 @@ That table is for 64-bit (x64) Windows. The 32-bit and ARM64 files are checked o
 
 ## How it is tested
 
-What is proven, and what is not, as of v0.8.0-pre.1:
+What is proven, and what is not, as of v0.8.0-pre.2:
 
 | | x64 | 32-bit | ARM64 |
 |---|---|---|---|
 | Changes found in pinned Windows files, on every change | 24 builds, Windows 10 1809 to Insider | 11 builds, Windows 10 1809 onward | 15 builds, Windows 10 to Windows 11 24H2 |
 | Installed from the release zip on a real Windows, then uninstalled | Every change and every release: Windows Server 2025 | By hand: Windows 10 LTSC 2021, 2026-12-25 | Every change and every release: Windows 11 |
 | Installed by the setup downloading the release itself | Every release | By hand, 2026-12-25 | Every release |
-| Updated in place with `-Action Update` | At each release, starting with the next one | By hand, 2026-12-25 | At each release, starting with the next one |
+| Updated in place with `-Action Update` | Every release | By hand, 2026-12-25 | Every release |
 | Two different users signed in over Remote Desktop at once | Shown with one at the console and one remote, 2026-12-20; two remote users not yet | Yes, 2026-12-25 | Not yet shown by a test |
 | In daily use | A Windows 11 Enterprise server since 2026-12-20 | No | No |
 

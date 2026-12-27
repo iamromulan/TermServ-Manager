@@ -319,6 +319,17 @@ Main 'CheckUpdate'
 Check 'CheckUpdate: GitHub cannot be reached is a failure, not "up to date"' ($State.ExitCode -eq 1)
 $script:Action = 'Status'; $script:AskedTag = ''
 
+Microsoft.PowerShell.Utility\Write-Host 'U: the question before a restart'
+function Read-Host { return $global:Typed }
+function Get-OtherSessionCount { return 0 }
+function Test-InRdpSession { return $false }
+function Ask([string]$typed) { $global:Typed = $typed; return (Confirm-Restart 'Installing') }
+$script:Interactive = $true
+Check 'YES, yes and Yes all mean yes' ((Ask 'YES') -and (Ask 'yes') -and (Ask ' Yes '))
+Check 'anything else is a no' (-not (Ask 'y') -and -not (Ask '') -and -not (Ask 'yess') -and -not (Ask 'no'))
+$script:Interactive = $false
+Check 'an action from a script is not asked' ((Ask 'no') -eq $true)
+
 Microsoft.PowerShell.Utility\Write-Host 'O: the file as a cmd script'
 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 $out = @(cmd /c "`"$Script`" -Action Bogus" 2>&1 | ForEach-Object { "$_" })

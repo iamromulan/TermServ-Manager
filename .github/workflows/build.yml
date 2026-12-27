@@ -283,6 +283,8 @@ jobs:
 
           **Install without the internet.** Download ``$($zip.Name)``, unpack it and double-click ``SetupMenu.cmd``.
 
+          **Updating later.** The setup menu shows the installed version. Choose Update in it, or run ``SetupMenu.cmd -Action Update``: it installs a newer release when there is one.
+
           SHA-256 of ``$($zip.Name)``: ``$hash``
 
           This build was installed and uninstalled from this very zip on Windows Server 2025 (x64) and Windows 11 (ARM64) before it was published. The 32-bit files are checked against Microsoft's 32-bit Windows 10 files on every build. They are installed on a real 32-bit Windows by hand; the [README](https://github.com/$repo#how-it-is-tested) says when that was last done.
