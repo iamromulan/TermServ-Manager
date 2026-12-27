@@ -463,8 +463,16 @@ function Confirm-Restart([string]$What) {
         Write-Bad 'You are connected over Remote Desktop: your own session will be disconnected too.'
         Write-Bad 'The script keeps running. Reconnect after about 30 seconds and check the status.'
     }
-    $a = Read-Host 'Type YES to continue'
-    return ($a -ceq 'YES')
+    return (Read-Yes 'Type YES to continue')
+}
+
+function Read-Yes([string]$Prompt) {
+    # The whole word, in any case. Anything else is a no, and the answer is repeated so that a
+    # typing mistake is not taken for a decision.
+    $a = ([string](Read-Host $Prompt)).Trim()
+    if ($a -ieq 'YES') { return $true }
+    Write-Host "The answer was '$a', not YES."
+    return $false
 }
 
 function Restart-TermService {
@@ -970,7 +978,7 @@ function Switch-Setting($Setting) {
     if ($Setting.Name -eq 'fDenyTSConnections' -and -not $turnOn) {
         Write-Bad 'This turns Remote Desktop OFF. Nobody will be able to connect to this computer.'
         if (Test-InRdpSession) { Write-Bad 'You are connected over Remote Desktop right now.' }
-        if ((Read-Host 'Type YES to turn it off') -cne 'YES') { Write-Host 'Nothing changed.'; return }
+        if (-not (Read-Yes 'Type YES to turn it off')) { Write-Host 'Nothing changed.'; return }
     }
     $value = if ($turnOn) { $Setting.On } else { $Setting.Off }
     Set-ItemProperty -Path $Setting.Key -Name $Setting.Name -Value $value -Type DWord
