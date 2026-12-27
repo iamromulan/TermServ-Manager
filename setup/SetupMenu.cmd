@@ -57,7 +57,7 @@
     Install that one whatever -Extras says.
 
 .PARAMETER Tag
-    Download this release instead of the newest one (for example a pre-release).
+    Download this release instead of the latest one.
 
 .PARAMETER ProductName
 .PARAMETER InstallDir
@@ -858,7 +858,10 @@ function Find-Source {
 
 function Get-Release([string]$Release = $Tag) {
     # Download the release zip, check it against its published SHA-256, unpack it. Returns the folder.
-    # No release named: the newest one.
+    # No release named: the latest one, which is the one published last.
+    if (-not $Release) {
+        try { $latest = Select-LatestRelease (Get-ReleaseTags); if ($latest) { $Release = $latest.Tag } } catch { }
+    }
     $base = if ($Release) { "https://github.com/$ReleaseRepo/releases/download/$Release" } else { "https://github.com/$ReleaseRepo/releases/latest/download" }
     $dir = Join-Path $env:TEMP ('setupmenu-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -1440,7 +1443,8 @@ function ConvertTo-UtcDate($Value) {
 }
 
 function Get-ReleaseTags {
-    # The published releases of $ReleaseRepo: tag, pre-release or not, and when it was published (UTC)
+    # The published releases of $ReleaseRepo: tag, and when it was published (UTC).
+    # A pre-release is a release like any other here.
     $oldProgress = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'
     try {
@@ -1448,14 +1452,15 @@ function Get-ReleaseTags {
         try {
             $list = Invoke-RestMethod -Uri "https://api.github.com/repos/$ReleaseRepo/releases?per_page=30" -Headers @{ 'User-Agent' = 'SetupMenu'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 20
             return @($list | Where-Object { -not $_.draft } | ForEach-Object {
-                [pscustomobject]@{ Tag = [string]$_.tag_name; Pre = [bool]$_.prerelease; Published = (ConvertTo-UtcDate $_.published_at) }
+                [pscustomobject]@{ Tag = [string]$_.tag_name; Published = (ConvertTo-UtcDate $_.published_at) }
             })
         } catch {
             $why = $_.Exception.Message
         }
-        # GitHub limits how often that list may be asked for from one address. The newest full
-        # release needs no list: its address redirects to the page of that release, and the date
-        # of its checksum file stands in for the date of the release.
+        # GitHub limits how often that list may be asked for from one address. Its "latest
+        # release" needs no list: that address redirects to the page of the release, and the date
+        # of its checksum file stands in for the date of the release. (GitHub does not count a
+        # pre-release there, so this second way does not see one.)
         try {
             $req = [Net.WebRequest]::Create("https://github.com/$ReleaseRepo/releases/latest")
             $req.AllowAutoRedirect = $false
@@ -1477,7 +1482,7 @@ function Get-ReleaseTags {
                     $published = ConvertTo-UtcDate ([string]$resp.Headers['Last-Modified'])
                     $resp.Close()
                 } catch { }
-                return @([pscustomobject]@{ Tag = $tag; Pre = $false; Published = $published })
+                return @([pscustomobject]@{ Tag = $tag; Published = $published })
             }
         } catch { }
         throw "Could not ask GitHub for the releases of $ReleaseRepo ($why)."
@@ -1486,12 +1491,11 @@ function Get-ReleaseTags {
     }
 }
 
-function Select-LatestRelease($Releases, [bool]$IncludePre) {
-    # The release that was published last. One without a date cannot be ranked: it only counts
-    # when there is no other.
+function Select-LatestRelease($Releases) {
+    # The release that was published last, whatever it is called or marked as. One without a date
+    # cannot be ranked: it only counts when there is no other.
     $best = $null
     foreach ($r in @($Releases)) {
-        if ($r.Pre -and -not $IncludePre) { continue }
         if (-not $best) { $best = $r; continue }
         if ($r.Published -and (-not $best.Published -or $r.Published -gt $best.Published)) { $best = $r }
     }
@@ -1501,25 +1505,17 @@ function Select-LatestRelease($Releases, [bool]$IncludePre) {
 function Get-UpdateState {
     # What is installed, what the latest release is, and what follows from that:
     #   NotInstalled | NoRelease | UpToDate | Newer | Unknown (a date is missing)
-    # One rule for every build, a release or not: the latest release is newer when it was published
-    # after the installed build was made. A build of that very release is up to date (it was made
-    # just before its own release was published).
-    # A pre-release is only an update for someone who is on a pre-release. For everyone else a
-    # newer one is named (NewerPre), never installed without being asked for.
-    $s = [pscustomobject]@{ Installed = $null; Commit = $null; Built = $null; IsRelease = $false; Newest = $null; NewestDate = $null; NewerPre = $null; Result = 'NotInstalled' }
+    # One rule for every build and every release: the latest release is the one published last,
+    # and it is newer when it was published after the installed build was made. A build of that
+    # very release is up to date (it was made just before its own release was published).
+    $s = [pscustomobject]@{ Installed = $null; Commit = $null; Built = $null; IsRelease = $false; Newest = $null; NewestDate = $null; Result = 'NotInstalled' }
     $installed = Get-InstalledVersion
     if (-not $installed) { return $s }
     $s.Installed = $installed.Tag
     $s.Commit = $installed.Commit
     $s.Built = $installed.Built
     $s.IsRelease = [bool]$installed.IsRelease
-    $releases = @(Get-ReleaseTags)
-    $onPre = $s.IsRelease -and ($installed.Tag -match '-')
-    $latest = Select-LatestRelease $releases $onPre
-    if (-not $onPre) {
-        $pre = Select-LatestRelease $releases $true
-        if ($pre -and $pre.Pre -and $pre.Tag -ne $installed.Tag -and $pre.Published -and $s.Built -and $pre.Published -gt $s.Built) { $s.NewerPre = $pre.Tag }
-    }
+    $latest = Select-LatestRelease (Get-ReleaseTags)
     if (-not $latest) { $s.Result = 'NoRelease'; return $s }
     $s.Newest = $latest.Tag
     $s.NewestDate = $latest.Published
@@ -1537,7 +1533,7 @@ function Show-UpdateState($s) {
     $release = "$($s.Newest)$(if ($s.NewestDate) { ", published $(Format-Time $s.NewestDate)" })"
     switch ($s.Result) {
         'NotInstalled' { Write-Host "$ProductName is not installed on this computer. Use Install." }
-        'NoRelease'    { Write-Host "Installed: $what$built. https://github.com/$ReleaseRepo has no full release yet." }
+        'NoRelease'    { Write-Host "Installed: $what$built. https://github.com/$ReleaseRepo has no release yet." }
         'Unknown'      {
             $why = if (-not $s.Built) { 'the installed build does not say when it was made' } else { 'GitHub did not say when the release was published' }
             Write-Bad "Installed: $what$built. The latest release is $release, but which of the two is newer cannot be told: $why."
@@ -1549,7 +1545,6 @@ function Show-UpdateState($s) {
         }
         'Newer'        { Write-Bad "Installed: $what$built. A newer release is available: $release." }
     }
-    if ($s.NewerPre) { Write-Host "There is a newer pre-release, $($s.NewerPre). To try it: $ScriptName -Action Update -Tag $($s.NewerPre)" }
 }
 
 function Invoke-Update([string]$Release) {
