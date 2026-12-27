@@ -35,13 +35,12 @@
     Menu (default) | Status | Install | Update | CheckUpdate | Uninstall | Settings.
     Clean is the old name of Uninstall.
     Status, Install, Update, CheckUpdate and Uninstall run without questions, for use from other
-    scripts. Update fetches the newest release when it is newer than what is installed (or the
+    scripts. Update fetches the latest release when it is newer than what is installed (or the
     release named by -Tag, whatever is installed) and lets that release's own SetupMenu.cmd install
     it, with the same parts as now. CheckUpdate only says what it found and changes nothing; its
     exit code is 2 when an update is available, 0 when not.
-    "Newer" is decided by version for a build of a release. A development build has no place in
-    the release numbering: for it the newest release is newer when that release was published
-    after the build was made, and not otherwise.
+    "Newer" is decided by date, for every build: the latest release is newer when it was published
+    after the installed build was made, and not otherwise.
 
 .PARAMETER Source
     Folder with the dlls. Accepted names: TermWrap-x64.dll (as in a release), TermWrap.dll, or
@@ -108,6 +107,7 @@ $Default = @{
 }
 # ---------------------------------------------------------------------------------------------
 
+$CallerErrorAction = $ErrorActionPreference
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 
@@ -135,7 +135,7 @@ $ScriptName  = 'SetupMenu.cmd'
 
 # Changed while the script runs. A table, so the functions below can change it whatever scope
 # they run in (the file is started as a script block, where $script: is not this scope).
-$State = @{ Source = $Source; InstallOk = $false; ExitCode = 0; Leave = $false }
+$State = @{ Source = $Source; InstallOk = $false; ExitCode = 0; Leave = $false; Temp = @(); Started = $null }
 
 $Stock = @{
     TermService  = '%SystemRoot%\System32\termsrv.dll'
@@ -166,9 +166,23 @@ $WrapperModules = '^(rdpwrap|TermWrap|UmWrap)\.dll$'
 # ---------------------------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------------------------
-function Write-Step([string]$m) { Write-Host "[*] $m" }
+# Colours that read on the black cmd window and on the blue PowerShell window alike:
+# green = good, yellow = look at this, red = failed, cyan = what you can type
+function Write-Step([string]$m) { Write-Host '[*] ' -NoNewline -ForegroundColor Cyan; Write-Host $m }
 function Write-Ok([string]$m)   { Write-Host "[+] $m" -ForegroundColor Green }
 function Write-Bad([string]$m)  { Write-Host "[!] $m" -ForegroundColor Yellow }
+function Write-Fail([string]$m) { Write-Host "[x] $m" -ForegroundColor Red }
+
+function Write-Field([string]$Label, [string]$Value, [string]$Color = 'White', [int]$Width = 17, [string]$Indent = '') {
+    # "Label            : value", the value in colour
+    Write-Host ('{0}{1}: ' -f $Indent, $Label.PadRight($Width)) -NoNewline
+    Write-Host $Value -ForegroundColor $Color
+}
+
+function Read-Line([string]$Prompt) {
+    Write-Host "${Prompt}: " -NoNewline -ForegroundColor Cyan
+    return ([string](Read-Host)).Trim()
+}
 
 function Test-Admin {
     $p = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -202,12 +216,18 @@ function ConvertTo-RegPath([string]$Path) {
 function Remove-AtReboot([string]$Path) {
     # A dll that a running program still has loaded cannot be deleted now. It can be renamed,
     # which frees the name for a new install, and Windows deletes the renamed file at the next boot.
+    # A folder that is some window's current folder cannot be deleted either: once it is empty,
+    # Windows can remove it at the next boot.
     try {
-        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
         Initialize-Native
+        if (Test-Path -LiteralPath $Path -PathType Container) {
+            if (@(Get-ChildItem -LiteralPath $Path -Force).Count) { return $false }
+            return [TermWrapSetup.Native]::MoveFileExW($Path, $null, 4)    # MOVEFILE_DELAY_UNTIL_REBOOT
+        }
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
         $old = '{0}.{1}.old' -f $Path, [guid]::NewGuid().ToString('N').Substring(0, 8)
         Move-Item -LiteralPath $Path -Destination $old -Force
-        return [TermWrapSetup.Native]::MoveFileExW($old, $null, 4)    # MOVEFILE_DELAY_UNTIL_REBOOT
+        return [TermWrapSetup.Native]::MoveFileExW($old, $null, 4)
     } catch { return $false }
 }
 
@@ -340,12 +360,36 @@ function Get-UmWrapReport {
     }
 }
 
-function Show-LastReport([switch]$Full) {
+function Get-ReportColor([int]$Id, [int]$Good) {
+    # The three reports of a wrapper: all done, some missing, the search failed
+    if ($Id -eq $Good) { return 'Green' }
+    if ($Id -eq $Good + 1) { return 'Yellow' }
+    return 'Red'
+}
+
+function Get-EngineColor([string]$ServiceDll) {
+    if (Test-SamePath $ServiceDll $Stock.TermService) { return 'White' }
+    if (Test-SamePath $ServiceDll $InstallDll) { return 'Green' }
+    return 'Yellow'
+}
+
+function Get-RdpLine {
+    # Remote Desktop in one line, and the colour that goes with it
+    $rdp = Test-RdpEnabled
+    $listen = Test-Listener
+    $running = ((Get-Service TermService).Status -eq 'Running')
+    $text = '{0}, service {1}, {2}' -f $(if ($rdp) { 'on' } else { 'OFF' }), $(if ($running) { 'running' } else { 'NOT running' }),
+        $(if ($listen) { "listening on port $(Get-RdpPort)" } else { 'not listening' })
+    $color = if (-not $rdp) { 'Yellow' } elseif ($running -and $listen) { 'Green' } else { 'Red' }
+    [pscustomobject]@{ Text = $text; Color = $color; Enabled = $rdp }
+}
+
+function Show-LastReport {
     $r = Get-LastReport
     if (-not $r -or -not $r.Current) { return }
-    $line = "  Engine report  : $($r.Summary)"
-    if ($r.Id -eq 1) { Write-Host $line } else { Write-Host $line -ForegroundColor Yellow }
-    if ($Full -or $r.Id -ne 1) { ($r.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Host "                   $_" } }
+    $color = Get-ReportColor $r.Id 1
+    Write-Field 'Engine report' $r.Summary $color 15 '  '
+    if ($r.Id -ne 1) { ($r.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Host "                   $_" -ForegroundColor $color } }
 }
 
 function Get-WrapperTasks {
@@ -385,22 +429,25 @@ function Get-State {
 # ---------------------------------------------------------------------------------------------
 function Show-Summary {
     $dll = Get-RawValue $TermSvcParams 'ServiceDll'
-    $svc = Get-Service TermService
-    $rdp = Test-RdpEnabled
-    $listen = Test-Listener
-    Write-Host ("  Engine         : {0}" -f (Get-Engine $dll))
+    Write-Field 'Engine' (Get-Engine $dll) (Get-EngineColor $dll) 15 '  '
     $ver = Get-InstalledVersion
-    if ($ver) { Write-Host ("  Version        : {0}" -f (Format-Version $ver)) }
-    $line = "  Remote Desktop : {0}, service {1}, {2}" -f $(if ($rdp) { 'on' } else { 'OFF' }), $svc.Status.ToString().ToLower(),
-        $(if ($listen) { "listening on port $(Get-RdpPort)" } else { 'NOT listening' })
-    if ($rdp -and -not $listen) { Write-Host $line -ForegroundColor Yellow } else { Write-Host $line }
+    if ($ver) { Write-Field 'Version' (Format-Version $ver) 'White' 15 '  ' }
+    $rdp = Get-RdpLine
+    Write-Field 'Remote Desktop' $rdp.Text $rdp.Color 15 '  '
+    if (-not $rdp.Enabled) { Write-Host '                   Nobody can connect until it is turned on: choose 3, Settings.' -ForegroundColor Yellow }
     Show-LastReport
     $extras = @()
     if ((Get-RawValue $UmRdpParams 'ServiceDll') -match 'UmWrap\.dll') { $extras += 'UmWrap (camera, USB)' }
     if ((Get-RawValue $RdpTcp 'AudioEnumeratorDll') -ieq 'EndpWrap.dll') { $extras += 'EndpWrap (audio recording)' }
-    if ($extras.Count) { Write-Host "  Also installed : $($extras -join ', ')" }
-    $on = @($Settings | ForEach-Object { '{0} {1}' -f $_.Short, $(if ((Get-SettingState $_).IsOn) { 'ON' } else { 'OFF' }) })
-    Write-Host "  Settings       : $($on -join ', ')"
+    if ($extras.Count) { Write-Field 'Also installed' ($extras -join ', ') 'White' 15 '  ' }
+    Write-Host ('  {0}: ' -f 'Settings'.PadRight(15)) -NoNewline
+    for ($i = 0; $i -lt $Settings.Count; $i++) {
+        $on = (Get-SettingState $Settings[$i]).IsOn
+        if ($i) { Write-Host ', ' -NoNewline }
+        Write-Host "$($Settings[$i].Short) " -NoNewline
+        Write-Host $(if ($on) { 'ON' } else { 'OFF' }) -NoNewline -ForegroundColor (Get-SettingColor $Settings[$i] $on)
+    }
+    Write-Host ''
 }
 
 function Show-Status {
@@ -408,44 +455,46 @@ function Show-Status {
     $ed = Get-Edition
     $svc = Get-CimInstance Win32_Service -Filter "Name='TermService'"
     $loaded = @(Get-LoadedWrappers 'TermService') + @(Get-LoadedWrappers 'UmRdpService')
+    $hooked = -not (Test-SamePath $s.TermServiceDll $Stock.TermService)
     Write-Host ''
-    Write-Host ("Windows          : {0} ({1})" -f $ed.Name, $ed.EditionId)
-    Write-Host ("Engine           : {0}" -f (Get-Engine $s.TermServiceDll))
+    Write-Field 'Windows' ('{0} ({1})' -f $ed.Name, $ed.EditionId)
+    Write-Field 'Engine' (Get-Engine $s.TermServiceDll) (Get-EngineColor $s.TermServiceDll)
     $ver = Get-InstalledVersion
-    if ($ver) { Write-Host ("Version          : {0} (commit {1})" -f (Format-Version $ver), $ver.Commit) }
-    if ($ReleaseTag) { Write-Host ("This setup file  : {0}" -f $ReleaseTag) }
-    Write-Host ("TermService      : {0} (PID {1}), ServiceDll = {2}" -f $svc.State, $svc.ProcessId, $s.TermServiceDll)
-    Write-Host ("Loaded wrapper   : {0}" -f $(if ($loaded.Count) { $loaded -join '; ' } else { 'none' }))
+    if ($ver) { Write-Field 'Version' ('{0} (commit {1}{2})' -f (Format-Version $ver), $ver.Commit, $(if ($ver.Built) { ", built $(Format-Time $ver.Built)" })) }
+    if ($ReleaseTag) { Write-Field 'This setup file' $ReleaseTag }
+    Write-Field 'TermService' ('{0} (PID {1}), ServiceDll = {2}' -f $svc.State, $svc.ProcessId, $s.TermServiceDll) $(if ($svc.State -eq 'Running') { 'Green' } else { 'Red' })
+    Write-Field 'Loaded wrapper' $(if ($loaded.Count) { $loaded -join '; ' } else { 'none' }) $(if ($loaded.Count) { 'Green' } elseif ($hooked) { 'Red' } else { 'White' })
     $rep = Get-LastReport
     if ($rep -and $rep.Current) {
-        Write-Host ("Engine report    : {0} ({1:HH:mm:ss})" -f $rep.Summary, $rep.Time)
+        Write-Field 'Engine report' ('{0} ({1:HH:mm:ss})' -f $rep.Summary, $rep.Time) (Get-ReportColor $rep.Id 1)
         ($rep.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Host "                   $_" }
     } elseif ($loaded.Count) {
-        Write-Host 'Engine report    : none for this start (older TermWrap builds do not write one)'
+        Write-Field 'Engine report' 'none for this start (older TermWrap builds do not write one)' 'Yellow'
     }
-    Write-Host ("UmRdpService     : ServiceDll = {0}" -f $s.UmRdpServiceDll)
+    Write-Field 'UmRdpService' "ServiceDll = $($s.UmRdpServiceDll)"
     if ($s.UmRdpServiceDll -match 'UmWrap\.dll') {
         $um = Get-UmWrapReport
         if ($um -and $um.Current) {
-            Write-Host ("UmWrap report    : {0} ({1:HH:mm:ss})" -f $um.Summary, $um.Time)
+            Write-Field 'UmWrap report' ('{0} ({1:HH:mm:ss})' -f $um.Summary, $um.Time) (Get-ReportColor $um.Id 11)
             ($um.Text -split "`r?`n") | Select-Object -Skip 1 | ForEach-Object { Write-Host "                   $_" }
         } else {
-            Write-Host 'UmWrap report    : none yet (UmRdpService writes it when it starts)'
+            Write-Field 'UmWrap report' 'none yet (UmRdpService writes it when it starts)' 'Yellow'
         }
     }
-    Write-Host ("AudioEnumerator  : {0}" -f $s.AudioEnumerator)
+    Write-Field 'AudioEnumerator' ([string]$s.AudioEnumerator)
     if ($s.AudioEnumerator -ieq 'EndpWrap.dll') {
         $dirs = @($Sys32); if ([Environment]::Is64BitOperatingSystem) { $dirs += $SysWow }
         $missing = @($dirs | Where-Object { -not (Test-Path -LiteralPath (Join-Path $_ 'EndpWrap.dll')) })
-        if ($missing.Count) { Write-Bad "EndpWrap.dll is missing in $($missing -join ', '): programs loaded from there get no remote audio. Run Install / repair, or Uninstall." }
+        if ($missing.Count) { Write-Fail "EndpWrap.dll is missing in $($missing -join ', '): programs loaded from there get no remote audio. Run Install / repair, or Uninstall." }
     }
-    Write-Host ("termsrv.dll      : {0}, signature {1}" -f $s.TermsrvVersion, $s.TermsrvSigned)
-    Write-Host ("Remote Desktop   : {0}; port {1} {2}" -f $(if ($s.RdpEnabled) { 'on' } else { 'OFF' }), (Get-RdpPort), $(if (Test-Listener) { 'listening' } else { 'NOT listening' }))
-    Write-Host ("Other sessions   : {0} signed in" -f (Get-OtherSessionCount))
-    Write-Host ("Wrapper folders  : {0}" -f $(if ($s.Dirs.Count) { $s.Dirs -join '; ' } else { 'none' }))
-    Write-Host ("Loose files      : {0}" -f $(if ($s.Files.Count) { $s.Files -join '; ' } else { 'none' }))
-    Write-Host ("Scheduled tasks  : {0}" -f $(if ($s.Tasks.Count) { ($s.Tasks | ForEach-Object { $_.TaskPath + $_.TaskName }) -join '; ' } else { 'none' }))
-    Write-Host ("RDPWInst fw rules: {0}" -f $s.FirewallRules.Count)
+    Write-Field 'termsrv.dll' ('{0}, signature {1}' -f $s.TermsrvVersion, $s.TermsrvSigned) $(if ($s.TermsrvSigned -eq 'Valid') { 'Green' } else { 'Red' })
+    $rdp = Get-RdpLine
+    Write-Field 'Remote Desktop' $rdp.Text $rdp.Color
+    Write-Field 'Other sessions' ('{0} signed in' -f (Get-OtherSessionCount))
+    Write-Field 'Wrapper folders' $(if ($s.Dirs.Count) { $s.Dirs -join '; ' } else { 'none' })
+    Write-Field 'Loose files' $(if ($s.Files.Count) { $s.Files -join '; ' } else { 'none' })
+    Write-Field 'Scheduled tasks' $(if ($s.Tasks.Count) { ($s.Tasks | ForEach-Object { $_.TaskPath + $_.TaskName }) -join '; ' } else { 'none' }) $(if ($s.Tasks.Count) { 'Yellow' } else { 'White' })
+    Write-Field 'RDPWInst fw rules' ([string]$s.FirewallRules.Count) $(if ($s.FirewallRules.Count) { 'Yellow' } else { 'White' })
     Write-Host ''
 }
 
@@ -469,10 +518,16 @@ function Confirm-Restart([string]$What) {
 function Read-Yes([string]$Prompt) {
     # The whole word, in any case. Anything else is a no, and the answer is repeated so that a
     # typing mistake is not taken for a decision.
-    $a = ([string](Read-Host $Prompt)).Trim()
+    $a = Read-Line $Prompt
     if ($a -ieq 'YES') { return $true }
-    Write-Host "The answer was '$a', not YES."
+    Write-Host "The answer was '$a', not YES." -ForegroundColor Yellow
     return $false
+}
+
+function Test-CleanRestarts {
+    # Does going back to stock restart the Remote Desktop service? (Not when nothing is installed.)
+    return (-not (Test-SamePath (Get-RawValue $TermSvcParams 'ServiceDll') $Stock.TermService)) -or
+        (@(Get-LoadedWrappers 'TermService').Count -gt 0) -or ((Get-Service TermService).Status -ne 'Running')
 }
 
 function Restart-TermService {
@@ -567,12 +622,22 @@ function Invoke-Clean {
         Write-Ok "Removed the '$EventSource' event log source"
     }
 
+    # A folder cannot be removed while it is this process's current folder (the script was started there)
+    foreach ($dir in $s.Dirs) {
+        if (([Environment]::CurrentDirectory + '\').StartsWith($dir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            [Environment]::CurrentDirectory = $env:SystemRoot
+            Set-Location -LiteralPath $env:SystemRoot
+        }
+    }
     foreach ($p in @($s.Dirs) + @($s.Files)) {
         try {
             Remove-Item -LiteralPath $p -Recurse -Force
             Write-Ok "Removed $p"
         } catch {
-            if (Remove-AtReboot $p) { Write-Ok "$p is in use by a running program; Windows removes it at the next restart" }
+            if (Remove-AtReboot $p) {
+                if (Test-Path -LiteralPath $p -PathType Container) { Write-Ok "Emptied $p. The folder itself is in use by an open window; Windows removes it at the next restart" }
+                else { Write-Ok "$p is in use by a running program; Windows removes it at the next restart" }
+            }
             else { Write-Bad "Could not remove $p (still in use?). Delete it after the next reboot." }
         }
     }
@@ -725,6 +790,7 @@ function Get-Release([string]$Release = $Tag) {
     $base = if ($Release) { "https://github.com/$ReleaseRepo/releases/download/$Release" } else { "https://github.com/$ReleaseRepo/releases/latest/download" }
     $dir = Join-Path $env:TEMP ('setupmenu-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $State.Temp += $dir
     $zip = Join-Path $dir $ReleaseZip
     Write-Step "Downloading $base/$ReleaseZip"
     $oldProgress = $ProgressPreference
@@ -850,7 +916,7 @@ function Restore-Stock {
         Write-Ok 'Back to stock. Remote Desktop works as it does without a wrapper (one session at a time).'
         return $true
     } catch {
-        Write-Bad "Could not restart TermService: $($_.Exception.Message)"
+        Write-Fail "Could not restart TermService: $($_.Exception.Message)"
         Write-Bad 'The registry is back to stock. Reboot to get Remote Desktop back.'
         return $false
     }
@@ -870,7 +936,7 @@ function Install-EndpWrap([string]$Stage) {
         Set-HookValue $RdpTcp 'AudioEnumeratorDll' 'EndpWrap.dll' 'String'
         return $true
     } catch {
-        Write-Bad "EndpWrap was not installed: $($_.Exception.Message) Audio recording redirection stays as Windows has it."
+        Write-Fail "EndpWrap was not installed: $($_.Exception.Message) Audio recording redirection stays as Windows has it."
         Set-HookValue $RdpTcp 'AudioEnumeratorDll' $Stock.Audio 'String'
         foreach ($p in $pairs) { Remove-Item -LiteralPath $p[1] -Force -ErrorAction SilentlyContinue }
         return $false
@@ -899,6 +965,13 @@ function Invoke-Install {
             $from = Join-Path $stage $f
             if (Test-Path -LiteralPath $from) { Copy-Item -LiteralPath $from -Destination $InstallDir -Force }
         }
+        # EndpWrap is used from the system folders. A copy is kept here too, under the names a
+        # release uses, so that Install / repair started from this folder has everything it needs.
+        if ($plan.EndpWrap) {
+            Copy-Item -LiteralPath (Join-Path $stage 'EndpWrap.dll') -Destination (Join-Path $InstallDir "EndpWrap-$($src.Arch).dll") -Force
+            $staged32 = Join-Path $stage 'EndpWrap32.dll'
+            if (Test-Path -LiteralPath $staged32) { Copy-Item -LiteralPath $staged32 -Destination (Join-Path $InstallDir 'EndpWrap-x86.dll') -Force }
+        }
         try {
             Register-EventSource
             Set-HookValue $TermSvcParams 'ServiceDll' (ConvertTo-RegPath $InstallDll)
@@ -909,7 +982,7 @@ function Invoke-Install {
             if ($problem) { throw $problem }
             $ok = $true
         } catch {
-            Write-Bad "Install failed: $($_.Exception.Message)"
+            Write-Fail "Install failed: $($_.Exception.Message)"
             [void](Restore-Stock)
             Write-Bad "The files stay in $InstallDir so the failure can be looked at. Windows' System event log may say more."
         }
@@ -968,6 +1041,23 @@ function Get-SettingState($Setting) {
     [pscustomobject]@{ IsOn = ($v -eq $Setting.On); Locked = ($null -ne $policy) }
 }
 
+function Get-SettingColor($Setting, [bool]$IsOn) {
+    # OFF is a fair choice for most settings. With Remote Desktop off nobody can connect.
+    if ($IsOn) { return 'Green' }
+    if ($Setting.Name -eq 'fDenyTSConnections') { return 'Yellow' }
+    return 'Gray'
+}
+
+function Write-MenuItem([string]$Key, [string]$Label, [string]$Text = '') {
+    Write-Host "  $Key) " -NoNewline -ForegroundColor Cyan
+    if ($Text) {
+        Write-Host $Label.PadRight(18) -NoNewline -ForegroundColor White
+        Write-Host $Text -ForegroundColor Gray
+    } else {
+        Write-Host $Label -ForegroundColor White
+    }
+}
+
 function Switch-Setting($Setting) {
     $st = Get-SettingState $Setting
     if ($st.Locked) {
@@ -991,25 +1081,27 @@ function Switch-Setting($Setting) {
 function Show-SettingsMenu {
     while ($true) {
         Write-Host ''
-        Write-Host '  Settings'
+        Write-Host '  Settings' -ForegroundColor Cyan
         Write-Host '  --------'
         for ($i = 0; $i -lt $Settings.Count; $i++) {
             $st = Get-SettingState $Settings[$i]
-            $state = if ($st.IsOn) { 'ON ' } else { 'OFF' }
-            $lock = if ($st.Locked) { '  (set by Group Policy)' } else { '' }
-            Write-Host ("  {0}) {1,-34} {2}{3}" -f ($i + 1), $Settings[$i].Label, $state, $lock)
+            Write-Host ('  {0}) ' -f ($i + 1)) -NoNewline -ForegroundColor Cyan
+            Write-Host ('{0,-34} ' -f $Settings[$i].Label) -NoNewline -ForegroundColor White
+            Write-Host $(if ($st.IsOn) { 'ON ' } else { 'OFF' }) -NoNewline -ForegroundColor (Get-SettingColor $Settings[$i] $st.IsOn)
+            Write-Host $(if ($st.Locked) { '  (set by Group Policy, cannot be changed here)' } else { '' }) -ForegroundColor Gray
         }
-        Write-Host '  5) Restart the Remote Desktop service (applies everything now)'
-        Write-Host '  0) Back'
+        Write-MenuItem '5' 'Restart the Remote Desktop service (applies everything now)'
+        Write-MenuItem '0' 'Back'
         Write-Host ''
-        Write-Host '  Pick a number to switch a setting on or off. Changes apply to new connections.'
-        $c = (Read-Host 'Choice').Trim()
+        Write-Host '  Pick a number to switch a setting on or off. Changes apply to new connections.' -ForegroundColor Gray
+        $c = Read-Line 'Choice'
+        # Enter alone goes back too (and so does the end of the input, when the answers come from a file)
         if ($c -eq '0' -or $c -eq '') { return }
         try {
             if ($c -match '^[1-4]$') {
                 $setting = $Settings[[int]$c - 1]
                 Write-Host ''
-                Write-Host "  $($setting.Help)"
+                Write-Host "  $($setting.Help)" -ForegroundColor Gray
                 Switch-Setting $setting
             } elseif ($c -eq '5') {
                 if (Confirm-Restart 'This') { Restart-TermService } else { Write-Host 'Nothing changed.' }
@@ -1017,7 +1109,7 @@ function Show-SettingsMenu {
                 Write-Bad "'$c' is not on the menu."
             }
         } catch {
-            Write-Bad $_.Exception.Message
+            Write-Fail $_.Exception.Message
         }
     }
 }
@@ -1051,7 +1143,13 @@ function Get-DllVersion([string]$Path) {
     }
 }
 
-function Format-Day($Date) { if ($Date) { return $Date.ToString('yyyy-MM-dd') }; return 'an unknown date' }
+function Format-Day($Date) { if ($Date) { return $Date.ToLocalTime().ToString('yyyy-MM-dd') }; return 'an unknown date' }
+
+function Format-Time($Date) {
+    # Dates are kept in UTC and shown in this computer's time
+    if ($Date) { return $Date.ToLocalTime().ToString('yyyy-MM-dd HH:mm') }
+    return 'an unknown time'
+}
 
 function Format-Version($v) {
     if ($v.IsRelease) { return $v.Tag }
@@ -1075,39 +1173,11 @@ function Get-InstalledExtras {
 }
 
 function ConvertTo-Version([string]$Tag) {
-    # v1.2.3 or v1.2.3-pre.4 (v1.2 counts as v1.2.0). Anything else is not the name of a release
-    # and gives $null: a development build, which has no place in the release numbering.
+    # v1.2.3 or v1.2.3-pre.4. Anything else is not the name of a release and gives $null: a
+    # development build. (Only used to tell the two apart: what is newer is decided by date.)
     if ($Tag -notmatch '^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.]+))?$') { return $null }
     $patch = if ($Matches[3]) { [int]$Matches[3] } else { 0 }
     [pscustomobject]@{ Numbers = @([int]$Matches[1], [int]$Matches[2], $patch); Pre = [string]$Matches[4] }
-}
-
-function Compare-Version([string]$A, [string]$B) {
-    # 1 when A is newer than B, -1 when older, 0 when the same; $null when one cannot be compared
-    $x = ConvertTo-Version $A
-    $y = ConvertTo-Version $B
-    if (-not $x -or -not $y) { return $null }
-    for ($i = 0; $i -lt 3; $i++) {
-        if ($x.Numbers[$i] -ne $y.Numbers[$i]) { return [Math]::Sign($x.Numbers[$i] - $y.Numbers[$i]) }
-    }
-    # A pre-release comes before the release it leads to: v1.0.0-pre.2 < v1.0.0
-    if (-not $x.Pre -and -not $y.Pre) { return 0 }
-    if (-not $x.Pre) { return 1 }
-    if (-not $y.Pre) { return -1 }
-    $p = @($x.Pre -split '\.')
-    $q = @($y.Pre -split '\.')
-    for ($i = 0; $i -lt [Math]::Max($p.Count, $q.Count); $i++) {
-        if ($i -ge $p.Count) { return -1 }
-        if ($i -ge $q.Count) { return 1 }
-        if ($p[$i] -eq $q[$i]) { continue }
-        $pn = $p[$i] -match '^\d+$'
-        $qn = $q[$i] -match '^\d+$'
-        if ($pn -and $qn) { return [Math]::Sign([int]$p[$i] - [int]$q[$i]) }
-        if ($pn) { return -1 }
-        if ($qn) { return 1 }
-        return [Math]::Sign([string]::CompareOrdinal($p[$i], $q[$i]))
-    }
-    return 0
 }
 
 function ConvertTo-UtcDate($Value) {
@@ -1164,28 +1234,26 @@ function Get-ReleaseTags {
     }
 }
 
-function Select-NewestTag($Releases, [bool]$IncludePre) {
-    # The highest version among the releases, not the most recently published one
+function Select-LatestRelease($Releases, [bool]$IncludePre) {
+    # The release that was published last. One without a date cannot be ranked: it only counts
+    # when there is no other.
     $best = $null
     foreach ($r in @($Releases)) {
         if ($r.Pre -and -not $IncludePre) { continue }
-        if (-not (ConvertTo-Version $r.Tag)) { continue }
-        if (-not $best -or (Compare-Version $r.Tag $best) -gt 0) { $best = $r.Tag }
+        if (-not $best) { $best = $r; continue }
+        if ($r.Published -and (-not $best.Published -or $r.Published -gt $best.Published)) { $best = $r }
     }
     return $best
 }
 
-function Get-ReleaseDate($Releases, [string]$Tag) {
-    foreach ($r in @($Releases)) { if ($r.Tag -eq $Tag) { return $r.Published } }
-    return $null
-}
-
 function Get-UpdateState {
-    # What is installed, what the newest release is, and what follows from that:
-    #   NotInstalled | NoRelease | UpToDate | Newer | Unknown (a development build, and a date is missing)
-    # A build of a release is compared by version. A development build is outside the release
-    # numbering: the newest release is newer when it was published after that build was made.
-    # NewerPre: a pre-release newer than both. It is named, never installed without being asked for.
+    # What is installed, what the latest release is, and what follows from that:
+    #   NotInstalled | NoRelease | UpToDate | Newer | Unknown (a date is missing)
+    # One rule for every build, a release or not: the latest release is newer when it was published
+    # after the installed build was made. A build of that very release is up to date (it was made
+    # just before its own release was published).
+    # A pre-release is only an update for someone who is on a pre-release. For everyone else a
+    # newer one is named (NewerPre), never installed without being asked for.
     $s = [pscustomobject]@{ Installed = $null; Commit = $null; Built = $null; IsRelease = $false; Newest = $null; NewestDate = $null; NewerPre = $null; Result = 'NotInstalled' }
     $installed = Get-InstalledVersion
     if (-not $installed) { return $s }
@@ -1194,51 +1262,40 @@ function Get-UpdateState {
     $s.Built = $installed.Built
     $s.IsRelease = [bool]$installed.IsRelease
     $releases = @(Get-ReleaseTags)
-    if ($s.IsRelease) {
-        # Someone on a pre-release is offered pre-releases too; someone on a release only releases
-        $onPre = $installed.Tag -match '-'
-        $s.Newest = Select-NewestTag $releases $onPre
-        if (-not $onPre) {
-            $pre = Select-NewestTag $releases $true
-            if ($pre -and $pre -ne $s.Newest -and (Compare-Version $pre $installed.Tag) -gt 0) { $s.NewerPre = $pre }
-        }
-        $s.NewestDate = Get-ReleaseDate $releases $s.Newest
-        if (-not $s.Newest) { $s.Result = 'NoRelease' }
-        elseif ((Compare-Version $s.Newest $installed.Tag) -gt 0) { $s.Result = 'Newer' }
-        else { $s.Result = 'UpToDate' }
-        return $s
+    $onPre = $s.IsRelease -and ($installed.Tag -match '-')
+    $latest = Select-LatestRelease $releases $onPre
+    if (-not $onPre) {
+        $pre = Select-LatestRelease $releases $true
+        if ($pre -and $pre.Pre -and $pre.Tag -ne $installed.Tag -and $pre.Published -and $s.Built -and $pre.Published -gt $s.Built) { $s.NewerPre = $pre.Tag }
     }
-    $s.Newest = Select-NewestTag $releases $false
-    $s.NewestDate = Get-ReleaseDate $releases $s.Newest
-    $pre = Select-NewestTag $releases $true
-    if ($pre -and $pre -ne $s.Newest -and $s.Built -and (Get-ReleaseDate $releases $pre) -gt $s.Built) { $s.NewerPre = $pre }
-    if (-not $s.Newest) { $s.Result = 'NoRelease' }
-    elseif (-not $s.Built -or -not $s.NewestDate) { $s.Result = 'Unknown' }
-    elseif ($s.NewestDate -gt $s.Built) { $s.Result = 'Newer' }
+    if (-not $latest) { $s.Result = 'NoRelease'; return $s }
+    $s.Newest = $latest.Tag
+    $s.NewestDate = $latest.Published
+    if ($latest.Tag -eq $installed.Tag) { $s.Result = 'UpToDate' }
+    elseif (-not $s.Built -or -not $latest.Published) { $s.Result = 'Unknown' }
+    elseif ($latest.Published -gt $s.Built) { $s.Result = 'Newer' }
     else { $s.Result = 'UpToDate' }
     return $s
 }
 
 function Show-UpdateState($s) {
     $what = $s.Installed
-    if ($s.Result -ne 'NotInstalled' -and -not $s.IsRelease) { $what = "a development build of $(Format-Day $s.Built) ($($s.Installed), commit $($s.Commit))" }
-    $release = "$($s.Newest)$(if ($s.NewestDate) { " of $(Format-Day $s.NewestDate)" })"
+    if ($s.Result -ne 'NotInstalled' -and -not $s.IsRelease) { $what = "a development build ($($s.Installed), commit $($s.Commit))" }
+    $built = if ($s.Built) { ", built $(Format-Time $s.Built)" } else { '' }
+    $release = "$($s.Newest)$(if ($s.NewestDate) { ", published $(Format-Time $s.NewestDate)" })"
     switch ($s.Result) {
         'NotInstalled' { Write-Host "$ProductName is not installed on this computer. Use Install." }
-        'NoRelease'    { Write-Host "Installed: $what. https://github.com/$ReleaseRepo has no full release yet." }
+        'NoRelease'    { Write-Host "Installed: $what$built. https://github.com/$ReleaseRepo has no full release yet." }
         'Unknown'      {
-            $why = if (-not $s.Built) { 'the build does not say when it was made' } else { 'GitHub did not say when the release was published' }
-            Write-Bad "Installed: $what. The newest release is $release, but which of the two is newer cannot be told: $why."
+            $why = if (-not $s.Built) { 'the installed build does not say when it was made' } else { 'GitHub did not say when the release was published' }
+            Write-Bad "Installed: $what$built. The latest release is $release, but which of the two is newer cannot be told: $why."
             Write-Host "To install the release anyway: $ScriptName -Action Update -Tag $($s.Newest)"
         }
         'UpToDate'     {
-            if ($s.IsRelease) { Write-Ok "Installed: $what. That is the newest release." }
-            else { Write-Ok "Installed: $what. It was made after the newest release, $release, so there is nothing newer." }
+            if ($s.Installed -eq $s.Newest) { Write-Ok "Installed: $what. That is the latest release." }
+            else { Write-Ok "Installed: $what$built. That is after the latest release ($release), so there is nothing newer." }
         }
-        'Newer'        {
-            if ($s.IsRelease) { Write-Bad "Installed: $what. A newer release is available: $release." }
-            else { Write-Bad "Installed: $what. Release $release was published after it, so it counts as newer." }
-        }
+        'Newer'        { Write-Bad "Installed: $what$built. A newer release is available: $release." }
     }
     if ($s.NewerPre) { Write-Host "There is a newer pre-release, $($s.NewerPre). To try it: $ScriptName -Action Update -Tag $($s.NewerPre)" }
 }
@@ -1256,13 +1313,16 @@ function Invoke-Update([string]$Release) {
     Write-Step "Installing $Release with its own $ScriptName"
     & $env:ComSpec /c "`"$new`" $setupArgs" | Out-Host
     $State.InstallOk = ($LASTEXITCODE -eq 0)
-    if ($State.InstallOk) { Write-Ok "Updated to $Release." } else { Write-Bad "The update to $Release did not succeed; see above." }
+    if ($State.InstallOk) { Write-Ok "Updated to $Release." } else { Write-Fail "The update to $Release did not succeed; see above." }
 }
 
 # ---------------------------------------------------------------------------------------------
 # Menu
 # ---------------------------------------------------------------------------------------------
-function Wait-Enter { [void](Read-Host 'Press Enter to go back to the menu') }
+function Wait-Enter {
+    Write-Host ''
+    [void](Read-Line 'Press Enter to go back to the menu')
+}
 
 function Invoke-InstallFromMenu {
     $src = Find-Source
@@ -1270,16 +1330,19 @@ function Invoke-InstallFromMenu {
     if ($src) {
         $plan = Get-Plan $src
         Test-Source $src
-        Write-Host "  Windows  : $($plan.Edition.Name), $($src.Arch)"
-        Write-Host "  From     : $($src.Dir)"
+        $new = Get-DllVersion $src.TermWrap
+        Write-Field 'Windows' "$($plan.Edition.Name), $($src.Arch)" 'White' 9 '  '
+        if (Test-SamePath $src.Dir $InstallDir) { Write-Field 'From' "$($src.Dir) (the files that are installed now: this repairs the install)" 'White' 9 '  ' }
+        else { Write-Field 'From' $src.Dir 'White' 9 '  ' }
+        if ($new -and $new.Tag) { Write-Field 'Version' (Format-Version $new) 'White' 9 '  ' }
         $what = @('TermWrap (the engine)')
         if ($plan.UmWrap) { $what += 'UmWrap (camera and USB redirection)' }
         if ($plan.EndpWrap) { $what += 'EndpWrap (audio recording redirection)' }
-        Write-Host "  Installs : $($what -join ', ')"
-        if ($plan.Edition.NeedsExtras) { Write-Host '             UmWrap and EndpWrap add what this edition of Windows leaves out.' }
+        Write-Field 'Installs' ($what -join ', ') 'White' 9 '  '
+        if ($plan.Edition.NeedsExtras) { Write-Host '             UmWrap and EndpWrap add what this edition of Windows leaves out.' -ForegroundColor Gray }
         foreach ($n in $plan.Notes) { Write-Bad $n }
     } else {
-        Write-Host "  There are no dlls next to this script, so the newest release will be downloaded from"
+        Write-Host "  There are no dlls next to this script, so $(if ($Tag) { "release $Tag" } else { 'the latest release' }) will be downloaded from"
         Write-Host "  https://github.com/$ReleaseRepo/releases and checked against its SHA-256."
     }
     if (-not (Confirm-Restart 'Installing')) { Write-Host 'Nothing changed.'; return }
@@ -1304,37 +1367,49 @@ function Invoke-UpdateFromMenu {
 }
 
 function Show-Menu {
+    try { $Host.UI.RawUI.WindowTitle = "$ProductName setup" } catch { }
+    $notice = $null
+    $empty = 0
     while ($true) {
         try { Clear-Host } catch { }
         Write-Host ''
-        Write-Host "  $ProductName setup$(if ($ReleaseTag) { "  ($ReleaseTag)" })"
-        Write-Host "  $CreditLine"
+        Write-Host "  $ProductName setup$(if ($ReleaseTag) { "  ($ReleaseTag)" })" -ForegroundColor Cyan
+        Write-Host "  $CreditLine" -ForegroundColor Gray
         Write-Host '  ------------------------------------------------------------------'
-        try { Show-Summary } catch { Write-Bad $_.Exception.Message }
+        try { Show-Summary } catch { Write-Fail $_.Exception.Message }
         Write-Host ''
-        Write-Host '  1) Status           everything this script knows about the machine'
-        Write-Host '  2) Install / repair start from stock, then install TermWrap'
-        Write-Host '  3) Settings         Remote Desktop options'
-        Write-Host '  4) Uninstall        back to stock Windows'
-        Write-Host '  5) Update           look for a newer release and install it'
-        Write-Host '  6) Exit'
+        Write-MenuItem '1' 'Status' 'everything this script knows about the machine'
+        Write-MenuItem '2' 'Install / repair' "start from stock, then install $ProductName"
+        Write-MenuItem '3' 'Settings' 'Remote Desktop options'
+        Write-MenuItem '4' 'Uninstall' 'back to stock Windows'
+        Write-MenuItem '5' 'Update' 'look for a newer release and install it'
+        Write-MenuItem '6' 'Exit'
         Write-Host ''
-        $c = (Read-Host 'Choice').Trim()
+        if ($notice) { Write-Host "  $notice" -ForegroundColor Yellow; $notice = $null }
+        $c = Read-Line 'Choice'
+        if ($c -eq '') {
+            # Enter alone draws the menu again. When the answers come from a file and it has
+            # ended, there is nobody to ask: leave.
+            $empty++
+            if ($empty -ge 3 -and [Console]::IsInputRedirected) { return }
+        } else { $empty = 0 }
         try {
             switch ($c) {
                 '1' { Show-Status; Wait-Enter }
                 '2' { Invoke-InstallFromMenu; Wait-Enter }
                 '3' { Show-SettingsMenu }
                 '4' {
-                    if (Confirm-Restart 'Uninstalling') { Invoke-Clean } else { Write-Host 'Nothing changed.' }
+                    # Asked only when there is something to restart: with nothing installed it just says so
+                    if (-not (Test-CleanRestarts) -or (Confirm-Restart 'Uninstalling')) { Invoke-Clean } else { Write-Host 'Nothing changed.' }
                     Wait-Enter
                 }
                 '5' { Invoke-UpdateFromMenu; Wait-Enter; if ($State.Leave) { return } }
                 '6' { return }
-                default { }
+                ''  { }
+                default { $notice = "'$c' is not on the menu. Type a number from 1 to 6." }
             }
         } catch {
-            Write-Bad $_.Exception.Message
+            Write-Fail $_.Exception.Message
             Wait-Enter
         }
     }
@@ -1385,9 +1460,12 @@ function Invoke-Main {
                 if (-not (Test-Path -LiteralPath $file)) { throw "The release has no $ScriptName." }
             }
             Start-Process -FilePath $env:ComSpec -Verb RunAs -ArgumentList ('/c ""{0}" {1}"' -f $file, (Get-RelaunchArguments)) | Out-Null
+            # That copy is running now: its folder must stay (it removes it itself when it ends)
+            $State.Started = Split-Path (Split-Path $file -Parent) -Parent
             $State.ExitCode = 0
+            if (-not $ScriptFile) { Write-Ok "$ProductName setup continues in the new window, with administrator rights." }
         } catch {
-            Write-Bad "Administrator rights are needed and were not given, or the script could not be started: $($_.Exception.Message)"
+            Write-Fail "Administrator rights are needed and were not given, or the script could not be started: $($_.Exception.Message)"
         }
         return
     }
@@ -1420,13 +1498,34 @@ function Invoke-Main {
             default     { Invoke-Clean; Show-Status }   # Uninstall / Clean
         }
     } catch {
-        Write-Bad $_.Exception.Message
+        Write-Fail $_.Exception.Message
         $State.ExitCode = 1
+    }
+}
+
+function Remove-Downloads {
+    # The release folders this run downloaded, and this script's own folder when it runs from one
+    # (the copy that was started with administrator rights). Only folders this script made.
+    $dirs = @($State.Temp)
+    if ($ScriptDir -and $ScriptDir -match '\\setupmenu-[0-9a-f]{32}\\files$') { $dirs += (Split-Path $ScriptDir -Parent) }
+    foreach ($dir in @($dirs | Select-Object -Unique)) {
+        if (-not $dir -or $dir -eq $State.Started -or $dir -notmatch '\\setupmenu-[0-9a-f]{32}$') { continue }
+        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 Invoke-Main
-# Started from the file: hand the result to cmd. Piped to iex: leave the PowerShell window open.
-if ($ScriptFile) { exit $State.ExitCode }
+Remove-Downloads
+if ($ScriptFile) {
+    # Started from the file. A window opened by a double-click closes with the script: when
+    # something went wrong, wait until it has been read.
+    if ($Interactive -and $State.ExitCode -ne 0 -and -not [Console]::IsInputRedirected) { [void](Read-Line 'Press Enter to close') }
+    # Hand the result to cmd
+    exit $State.ExitCode
+}
+# Piped to iex: this ran in the caller's own PowerShell session, which stays open. Put back what
+# the script changed there.
+$ErrorActionPreference = $CallerErrorAction
+Set-StrictMode -Off
