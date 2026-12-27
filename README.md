@@ -143,9 +143,9 @@ What is proven, and what is not, as of v0.8.0-pre.2:
 |---|---|---|---|
 | Changes found in pinned Windows files, on every change | 24 builds, Windows 10 1809 to Insider | 11 builds, Windows 10 1809 onward | 15 builds, Windows 10 to Windows 11 24H2 |
 | Installed from the release zip on a real Windows, then uninstalled | Every change and every release: Windows Server 2025 | By hand: Windows 10 LTSC 2021, 2026-12-25 | Every change and every release: Windows 11 |
-| Installed by the setup downloading the release itself | Every release | By hand, 2026-12-25 | Every release |
-| Updated in place with `-Action Update` | Every release | By hand, 2026-12-25 | Every release |
-| Two different users signed in over Remote Desktop at once | Shown with one at the console and one remote, 2026-12-20; two remote users not yet | Yes, 2026-12-25 | Not yet shown by a test |
+| Installed by the setup downloading the release itself | Every release | By hand, 2026-12-26 | Every release |
+| Updated in place with `-Action Update` | Every release (to itself) | By hand, 2026-12-26: from the previous pre-release to this one | Every release (to itself) |
+| Two different users signed in over Remote Desktop at once | Shown with one at the console and one remote, 2026-12-20; two remote users not yet | Yes, 2026-12-25 (with v0.8.0-pre.1) | Not yet shown by a test |
 | In daily use | A Windows 11 Enterprise server since 2026-12-20 | No | No |
 
 Notes:
