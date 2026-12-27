@@ -8,18 +8,19 @@ Windows 10 and 11 normally allow one Remote Desktop session: a second person sig
 
 [![Build and test](https://github.com/iamromulan/TermServ-Manager/actions/workflows/build.yml/badge.svg)](https://github.com/iamromulan/TermServ-Manager/actions/workflows/build.yml)
 [![Compatibility check](https://github.com/iamromulan/TermServ-Manager/actions/workflows/compatibility.yml/badge.svg)](https://github.com/iamromulan/TermServ-Manager/actions/workflows/compatibility.yml)
+[![Latest release](https://img.shields.io/github/v/release/iamromulan/TermServ-Manager)](https://github.com/iamromulan/TermServ-Manager/releases/latest)
 
-**Current version: [v0.8.0-pre.2](https://github.com/iamromulan/TermServ-Manager/releases/tag/v0.8.0-pre.2), a pre-release.** The engine and the setup are finished and tested. The background service and the GUI that give the project its name are not built yet ([what is planned](#what-is-planned)).
-
-On `main` and not in a release yet: Windows Home support (the firewall and who may sign in), the menu in colour and gone over, updates decided by date.
+**Current version: [v0.8](https://github.com/iamromulan/TermServ-Manager/releases/tag/v0.8), the first release.** The engine and the setup are finished and tested. The background service and the GUI that give the project its name are not built yet ([what is planned](#what-is-planned)).
 
 ## What you get
 
 - **Several Remote Desktop sessions at once** on Windows 10 and 11: x64, 32-bit and ARM64.
 - **No offsets to maintain.** The engine finds the places to change by itself every time the Remote Desktop service starts, so most Windows updates need nothing from you.
+- **Windows Home too.** Home has no Remote Desktop host, no firewall rule for it and no way to let a standard account sign in remotely. The setup supplies all three.
 - **Camera, USB and audio recording redirection on Home and Server editions**, which leave those out. Pro and Enterprise have them already.
 - **It fails safely.** If the engine cannot find or apply a change, Remote Desktop keeps working the way stock Windows does, with one session. It does not crash the service.
 - **It tells you what it did.** Every start writes a short report to the Windows Event Log, and the setup menu shows it.
+- **It updates when you ask.** The setup menu looks for a newer release and installs it over the old one.
 - **One small download.** A 1.2 MB zip with one setup file. Nothing else to install: no runtime, no extra DLLs.
 
 ## Install
@@ -27,17 +28,17 @@ On `main` and not in a release yet: Windows Home support (the firewall and who m
 **From the internet.** Open PowerShell and paste:
 
 ```
-irm https://github.com/iamromulan/TermServ-Manager/releases/download/v0.8.0-pre.2/SetupMenu.cmd | iex
+irm https://github.com/iamromulan/TermServ-Manager/releases/latest/download/SetupMenu.cmd | iex
 ```
 
-It asks for administrator rights, downloads `TermServ-Manager.zip` from that release, checks its SHA-256 and opens the setup menu.
+It asks for administrator rights, downloads `TermServ-Manager.zip` from the same release, checks its SHA-256 and opens the setup menu.
 
 **Without the internet.** Download `TermServ-Manager.zip` from [Releases](https://github.com/iamromulan/TermServ-Manager/releases), unpack it and double-click `SetupMenu.cmd`.
 
 Either way:
 
 1. Sign in at the computer itself if you can (the console, not a Remote Desktop session).
-2. The menu shows what is installed now and the main settings:
+2. The menu shows what is installed now and the main settings, in colour: green is good, yellow wants a look, red has failed.
 
    ```
    1) Status
@@ -64,7 +65,6 @@ What Install does:
 
 **Settings** (option 3) switches Remote Desktop, one session per user, Network Level Authentication and device redirection on or off. Settings controlled by Group Policy are shown as locked. It also has **Who may sign in over Remote Desktop**: the accounts of the computer, each allowed or not. Administrators always are. Allowing another account puts it in the "Remote Desktop Users" group; Windows Home has no such group, so there the account is given what that group would give it.
 
-
 From a script or a command line, the same actions run without questions:
 
 ```
@@ -82,25 +82,25 @@ To check a download: the SHA-256 of the zip is on its release page, and each rel
 
 Every file says what it is. Each DLL of a release carries the release tag as its product version (right-click, Properties, Details) and the commit it was built from, and `SetupMenu.cmd` carries the tag of the release it came with. The setup menu and the Status page show the installed version.
 
-A build that is not a release (one you built yourself, or a test build) is a **development build**. It says so: its product version is not a release tag but how far it is from one, for example `v0.8.0-7-g306b5f12`. Development builds are outside the release numbering.
+A build that is not a release (one you built yourself, or a test build) is a **development build**. It says so: its product version is not a release tag but how far it is from one, for example `v0.8-7-g306b5f12`. Development builds are outside the release numbering.
 
-**Update** (option 5) asks GitHub which releases exist and compares the newest with what is installed. If there is a newer one, it asks first, then downloads it, checks its SHA-256 and lets the new release's own `SetupMenu.cmd` install it over the old one. UmWrap and EndpWrap stay installed if they were, and are not added if they were not. Like Install, it restarts the Remote Desktop service, so Remote Desktop sessions are disconnected for a moment.
+**Update** (option 5) asks GitHub which releases exist and compares the latest with what is installed. If there is a newer one, it asks first, then downloads it, checks its SHA-256 and lets the new release's own `SetupMenu.cmd` install it over the old one. UmWrap and EndpWrap stay installed if they were, and are not added if they were not. Like Install, it restarts the Remote Desktop service, so Remote Desktop sessions are disconnected for a moment.
 
 What counts as newer is decided by date, for every build: **the latest release is newer when it was published after the build you have installed was made**, and not otherwise. That goes for a release and for a development build alike; the version number plays no part, and neither does whether a release is marked as a pre-release. The latest release is simply the one published last. If it is the one you have, you are up to date.
 
-- Nothing checks or updates by itself. That comes with the service and the tray icon.
+Nothing checks or updates by itself. That comes with the service and the tray icon.
 
 From a script:
 
 ```
 SetupMenu.cmd -Action CheckUpdate
 SetupMenu.cmd -Action Update
-SetupMenu.cmd -Action Update -Tag v0.8.0-pre.2
+SetupMenu.cmd -Action Update -Tag v0.8
 ```
 
-`CheckUpdate` only looks: it changes nothing, needs no administrator rights, and ends with exit code 2 when an update is available and 0 when not. `Update` installs the newest release if it is newer and does nothing otherwise. `Update -Tag` installs exactly that release, whatever is installed now, so it also goes back to an older one.
+`CheckUpdate` only looks: it changes nothing, needs no administrator rights, and ends with exit code 2 when an update is available and 0 when not. `Update` installs the latest release if it is newer and does nothing otherwise. `Update -Tag` installs exactly that release, whatever is installed now, so it also goes back to an older one.
 
-**From v0.8.0-pre.1** (withdrawn), which has no Update option: run the install command above, or unpack the new zip and choose Install. Install replaces whatever is there.
+**Coming from a pre-release** (both are withdrawn): v0.8.0-pre.2 finds this release with its own Update option. v0.8.0-pre.1 has no Update option: run the install command above and choose Install, which replaces whatever is there.
 
 ## After a Windows update
 
@@ -141,14 +141,14 @@ That table is for 64-bit (x64) Windows. The 32-bit and ARM64 files are checked o
 
 ## How it is tested
 
-What is proven, and what is not, as of v0.8.0-pre.2:
+What is proven, and what is not, as of v0.8. The tests marked "by hand" were run between 2026-12-25 and 2026-12-27 on the builds that became this release:
 
 | | x64 | 32-bit | ARM64 |
 |---|---|---|---|
 | Changes found in pinned Windows files, on every change | 24 builds, Windows 10 1809 to Insider | 11 builds, Windows 10 1809 onward | 15 builds, Windows 10 to Windows 11 24H2 |
 | Installed from the release zip on a real Windows, then uninstalled | Every change and every release: Windows Server 2025. By hand: Windows 11 Home, 2026-12-26 | By hand: Windows 10 LTSC 2021, 2026-12-25 | Every change and every release: Windows 11 |
 | Installed by the setup downloading the release itself | Every release | By hand, 2026-12-26 | Every release |
-| Updated in place with `-Action Update` | Every release (to itself) | By hand, 2026-12-26: from the previous pre-release to this one | Every release (to itself) |
+| Updated in place with `-Action Update` | Every release (to itself) | By hand, 2026-12-27: an older build found the newer release and updated to it | Every release (to itself) |
 | Two different users signed in over Remote Desktop at once | Yes, 2026-12-26: Windows 11 Home, an administrator and a standard account | Yes, 2026-12-25 | Not yet shown by a test |
 | The menu itself, driven like a person would (answers fed in) | Not yet | Yes, 2026-12-26: install, settings, repair, update, uninstall | Not yet |
 | In daily use | A Windows 11 Enterprise server since 2026-12-20 | No | No |
@@ -250,7 +250,7 @@ powershell -ExecutionPolicy Bypass -File tests\Load-Check.ps1
 | `TermWrapTest/`, `UmWrapTest/` | Upstream's test harnesses. |
 | `zydis/` | [Zydis](https://github.com/zyantific/zydis) disassembler (git submodule). |
 | `setup/` | `SetupMenu.cmd`, the setup menu: one file that is both a `.cmd` to double-click and a PowerShell script. The same file is on `core-only` with TermWrap's names in its settings block. |
-| `tests/` | `Setup-Tests.ps1` (the setup, including version comparison, development builds and updating, with the registry, services, system folders and GitHub replaced by stand-ins), `Patch-Regression.ps1` (changed bytes against the builds pinned in `tests/corpus`, for all three wrappers and architectures), `Matcher-Tests.cpp` (about 2,000 generated code shapes for the register-independent changes), `Load-Check.ps1` (the built EndpWrap loaded into 64-bit and 32-bit processes), `Arm64-Check.ps1` (the same checks on an ARM64 machine). `Live-Install.ps1` runs `SetupMenu.cmd` for real, against the Remote Desktop service, and is for throwaway machines only. |
+| `tests/` | `Setup-Tests.ps1` (the setup: installing, updating by date, the firewall, who may sign in, with the registry, services, system folders, accounts and GitHub replaced by stand-ins), `Patch-Regression.ps1` (changed bytes against the builds pinned in `tests/corpus`, for all three wrappers and architectures), `Matcher-Tests.cpp` (about 2,000 generated code shapes for the register-independent changes), `Load-Check.ps1` (the built EndpWrap loaded into 64-bit and 32-bit processes), `Arm64-Check.ps1` (the same checks on an ARM64 machine). `Live-Install.ps1` runs `SetupMenu.cmd` for real, against the Remote Desktop service, and is for throwaway machines only. |
 | `Static.props` | Settings for the static build. |
 | `tools/Compatibility/` | The scheduled compatibility check that writes `COMPATIBILITY.md` and the table above. |
 | `tools/PatchCheck/` | `patchdiff`: shows exactly which bytes a wrapper changes in a DLL, without touching the running system. `loaddiff`: loads a built wrapper into a real process and shows what it changed there. |
