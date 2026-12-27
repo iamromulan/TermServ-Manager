@@ -34,6 +34,12 @@ function Restart-TermService {
     if ($global:Scenario.FailRestarts -contains $global:Restarts) { throw "simulated restart failure #$($global:Restarts)" }
 }
 function Get-InstallProblem { return $global:Scenario.Problem }
+# The firewall is the test machine's own: never touched. NoFwRules stands for Windows Home, which has no Remote Desktop rules.
+# (The real "what does the firewall allow" is tested by itself further down, with stand-in rules.)
+$realFirewallState = ${function:Get-FirewallState}
+function Open-RdpFirewall { [void]$global:Log.Add('firewall'); return [bool]$global:Scenario['NoFwRules'] }
+function Get-FirewallState { [pscustomobject]@{ Open = $true; Text = 'allowed (stand-in)' } }
+function Remove-OwnFirewallRules { [void]$global:Log.Add('firewall-removed') }
 function Install-EndpWrap([string]$Stage) {
     [void]$global:Log.Add('endpwrap:' + (Test-Path (Join-Path $Stage 'EndpWrap.dll')) + ':' + (Test-Path (Join-Path $Stage 'EndpWrap32.dll')))
     return $true
@@ -67,6 +73,7 @@ Check 'one restart' ($global:Restarts -eq 1)
 Check 'clean ran before the hook was set' ($global:Log.IndexOf('clean') -ge 0 -and $global:Log.IndexOf('clean') -lt $global:Log.IndexOf('restart#1'))
 Check 'event source registered before the hook was set' ($global:Log.IndexOf('register-source') -ge 0 -and $global:Log.IndexOf('register-source') -lt $global:Log.IndexOf('restart#1'))
 Check 'files copied' ((Test-Path (Join-Path $inst 'TermWrap.dll')) -and (Test-Path (Join-Path $inst 'Zydis.dll')))
+Check 'the firewall is looked at once the engine runs' ($global:Log.IndexOf('firewall') -gt $global:Log.IndexOf('restart#1'))
 Check 'the script itself is in the install folder' (Test-Path (Join-Path $inst 'SetupMenu.cmd'))
 Check 'Professional edition: no UmWrap, no EndpWrap' (-not $global:Reg.ContainsKey($umKey) -and -not (Test-Path (Join-Path $inst 'UmWrap.dll')) -and -not @($global:Log | Where-Object { $_ -like 'endpwrap:*' }).Count)
 Check 'no staging folder left' (@(Get-ChildItem $env:TEMP -Filter 'termwrap-setup-*' -ErrorAction SilentlyContinue).Count -eq 0)
@@ -76,6 +83,7 @@ Run @{ FailRestarts = @(1); Problem = $null } $good
 Check 'reports failure' ($State.InstallOk -eq $false)
 Check 'ServiceDll is back to stock' ($global:Reg[$key] -eq $Stock.TermService)
 Check 'service restarted again after the rollback' ($global:Restarts -eq 2)
+Check 'a failed install does not open the firewall' (-not $global:Log.Contains('firewall'))
 Check 'no exception escaped' ($null -eq $script:Threw)
 
 Microsoft.PowerShell.Utility\Write-Host 'C: service starts but the DLL is not loaded / nothing listens'
@@ -129,6 +137,10 @@ Check 'no Zydis.dll: the static build does not need it' (-not (Test-Path (Join-P
 Check 'Home edition: UmWrap installed and hooked' ((Test-Path (Join-Path $inst 'UmWrap.dll')) -and (Test-SamePath $global:Reg[$umKey] $UmWrapDll) -and $global:Log.Contains('restart-um'))
 Check 'Home edition: EndpWrap installed, with its 32-bit copy' ($global:Log.Contains('endpwrap:True:True'))
 Check 'the script came along' (Test-Path (Join-Path $inst 'SetupMenu.cmd'))
+Check 'EndpWrap is kept in the install folder too, under the names a release uses' ((Get-PeMachine (Join-Path $inst 'EndpWrap-x64.dll')) -eq 0x8664 -and (Get-PeMachine (Join-Path $inst 'EndpWrap-x86.dll')) -eq 0x014C)
+$keep = Join-Path $tmp 'as-installed'; Copy-Item $inst $keep -Recurse
+$State.Source = $keep; $again = Find-Source; $planAgain = Get-Plan $again
+Check 'so Install / repair from the install folder finds every part again' ($again.TermWrap -and $again.UmWrap -and $again.EndpWrap -and $again.EndpWrap32 -and $planAgain.UmWrap -and $planAgain.EndpWrap -and -not $planAgain.Notes.Count)
 
 Microsoft.PowerShell.Utility\Write-Host 'J: the same folder on 64-bit Windows Pro'
 Run @{ FailRestarts = @(); Problem = $null; Edition = 'Professional' } $rel
@@ -196,67 +208,60 @@ Check 'a dll that does not load: reports failure' ($ok -eq $false)
 Check 'Windows stays pointed at its own rdpendp.dll' ($global:Reg[$audioKey] -eq $Stock.Audio)
 Check 'and the copies are taken away again' (-not (Test-Path (Join-Path $Sys32 'EndpWrap.dll')) -and -not (Test-Path (Join-Path $SysWow 'EndpWrap.dll')))
 
-Microsoft.PowerShell.Utility\Write-Host 'Q: versions'
-Check 'v1.2.3 is newer than v1.2.2' ((Compare-Version 'v1.2.3' 'v1.2.2') -eq 1)
-Check 'numbers are compared as numbers: v0.10.0 is newer than v0.9.0' ((Compare-Version 'v0.10.0' 'v0.9.0') -eq 1)
-Check 'a pre-release is older than its release' ((Compare-Version 'v0.8.0-pre.1' 'v0.8.0') -eq -1)
-Check 'pre.2 is newer than pre.1, and pre.10 than pre.9' ((Compare-Version 'v0.8.0-pre.2' 'v0.8.0-pre.1') -eq 1 -and (Compare-Version 'v0.8.0-pre.10' 'v0.8.0-pre.9') -eq 1)
-Check 'a release is newer than a pre-release of an earlier version' ((Compare-Version 'v0.8.0' 'v0.7.9-pre.5') -eq 1)
-Check 'the same version is the same; v0.7 counts as v0.7.0' ((Compare-Version 'v0.8.0' 'v0.8.0') -eq 0 -and (Compare-Version 'v0.7' 'v0.7.0') -eq 0)
-Check 'a name that is no version cannot be compared' ($null -eq (Compare-Version 'Unknown' 'v0.8.0') -and $null -eq (Compare-Version 'v0.8.0' 'nightly'))
+Microsoft.PowerShell.Utility\Write-Host 'Q: what a build says about itself'
 $v = Get-DllVersion (Join-Path $static64 'TermWrap.dll')
 # Built from a tag it is that tag; otherwise "v1.2.3-4-gabcdef12", or "Unknown" where the build
 # had no tags to look at (a branch build in CI)
 Check 'a built dll says what it was built from, and the commit' (($v.Tag -match '^v\d' -or $v.Tag -eq 'Unknown') -and $v.Commit -match '^[0-9a-f]{8}$')
 Check 'and when it was built' ($v.Built -is [DateTime] -and $v.Built -gt [DateTime]::UtcNow.AddYears(-1) -and $v.Built -le [DateTime]::UtcNow.AddDays(1))
-Check 'the name of a development build is not a version' ($null -eq (ConvertTo-Version 'v0.8.0-3-gabcdef12') -and $null -eq (ConvertTo-Version 'v0.8.0-pre.1-12-g0123abcd') -and $null -ne (ConvertTo-Version 'v0.8.0-pre.1'))
+Check 'a missing dll has no version' ($null -eq (Get-DllVersion (Join-Path $tmp 'nothing.dll')))
+Check 'the name of a release is told from the name of a development build' ($null -ne (ConvertTo-Version 'v0.8.0') -and $null -ne (ConvertTo-Version 'v0.8.0-pre.1') -and $null -eq (ConvertTo-Version 'v0.8.0-3-gabcdef12') -and $null -eq (ConvertTo-Version 'v0.8.0-pre.1-12-g0123abcd') -and $null -eq (ConvertTo-Version 'Unknown'))
 $t = New-Object DateTime 2026, 12, 25, 20, 27, 40, ([DateTimeKind]::Utc)
 Check 'dates from GitHub are read as UTC, in both forms it uses' ((ConvertTo-UtcDate '2026-12-25T20:27:40Z') -eq $t -and (ConvertTo-UtcDate 'Fri, 25 Dec 2026 20:27:40 GMT') -eq $t -and $null -eq (ConvertTo-UtcDate '') -and $null -eq (ConvertTo-UtcDate 'soon'))
-Check 'a missing dll has no version' ($null -eq (Get-DllVersion (Join-Path $tmp 'nothing.dll')))
 
-Microsoft.PowerShell.Utility\Write-Host 'R: is there an update?'
-function Get-ReleaseTags { $global:Asked++; return $global:Releases }
+Microsoft.PowerShell.Utility\Write-Host 'R: is there an update? One rule: the latest release is newer when it was published after the build was made'
 function Day([string]$d) { if ($d) { return [DateTime]::SpecifyKind([DateTime]::ParseExact($d, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture), [DateTimeKind]::Utc) } }
+function Get-ReleaseTags { $global:Asked++; return $global:Releases }
 function Get-InstalledVersion { if ($global:Installed) { [pscustomobject]@{ Tag = $global:Installed; Commit = '0badc0de'; Built = (Day $global:Built); IsRelease = [bool](ConvertTo-Version $global:Installed) } } }
-function Rel([string]$t, [bool]$pre = $false, [string]$published = '') { [pscustomobject]@{ Tag = $t; Pre = $pre; Published = (Day $published) } }
-function State([string]$installed, $releases, [string]$built = '') { $global:Installed = $installed; $global:Built = $built; $global:Releases = @($releases); $global:Asked = 0; return Get-UpdateState }
-$s = State '' @(Rel 'v0.8.0')
+function Rel([string]$t, [string]$published = '', [bool]$pre = $false) { [pscustomobject]@{ Tag = $t; Pre = $pre; Published = (Day $published) } }
+function State([string]$installed, [string]$built, $releases) { $global:Installed = $installed; $global:Built = $built; $global:Releases = @($releases); $global:Asked = 0; return Get-UpdateState }
+$s = State '' '' @(Rel 'v0.8.0' '2026-06-02')
 Check 'nothing installed: says so, and does not ask GitHub' ($s.Result -eq 'NotInstalled' -and $global:Asked -eq 0)
-$s = State 'v0.8.0-pre.1' @((Rel 'v0.8.0-pre.1' $true), (Rel 'v0.8.0-pre.2' $true))
-Check 'on a pre-release, a newer pre-release is an update' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0-pre.2')
-$s = State 'v0.8.0-pre.2' @((Rel 'v0.8.0-pre.1' $true), (Rel 'v0.8.0-pre.2' $true))
-Check 'on the newest pre-release: up to date' ($s.Result -eq 'UpToDate')
-$s = State 'v0.8.0-pre.2' @((Rel 'v0.8.0-pre.2' $true), (Rel 'v0.8.0'))
-Check 'on a pre-release, its full release is an update' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0')
-$s = State 'v0.8.0' @((Rel 'v0.8.0'), (Rel 'v0.9.0-pre.1' $true))
+$s = State 'v0.8.0' '2026-06-01' @(Rel 'v0.8.0' '2026-06-02')
+Check 'the latest release is installed: up to date, though it was published after it was built' ($s.Result -eq 'UpToDate' -and $s.Newest -eq 'v0.8.0')
+$s = State 'v0.8.0' '2026-06-01' @((Rel 'v0.8.0' '2026-06-02'), (Rel 'v0.9.0' '2026-07-01'))
+Check 'a release published after the installed build: newer' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.9.0')
+$s = State 'v0.9.0' '2026-07-01' @(Rel 'v0.8.0' '2026-06-02')
+Check 'the installed build is more recent than the latest release: nothing newer' ($s.Result -eq 'UpToDate')
+$s = State 'v0.9.0' '2026-07-01' @((Rel 'v0.9.0' '2026-07-02'), (Rel 'v0.8.1' '2026-08-01'), (Rel 'v0.8.0' '2026-06-02'))
+Check 'the date decides, not the number: the release published last is the latest' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.1')
+$s = State 'v0.8.0' '2026-06-01' @((Rel 'v0.8.0' '2026-06-02'), (Rel 'v0.9.0-pre.1' '2026-07-01' $true))
 Check 'on a full release, a pre-release is named but is not the update' ($s.Result -eq 'UpToDate' -and $s.NewerPre -eq 'v0.9.0-pre.1')
-$s = State 'v0.8.0' @((Rel 'v0.8.1'), (Rel 'v0.10.0'), (Rel 'v0.9.0'), (Rel 'v0.8.0'), (Rel 'not-a-version'))
-Check 'the highest version wins, wherever it is in the list' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.10.0' -and -not $s.NewerPre)
-$s = State 'v0.9.0' @((Rel 'v0.8.0'), (Rel 'v0.8.1'))
-Check 'an install newer than every release is left alone' ($s.Result -eq 'UpToDate')
-$s = State 'v0.7' @((Rel 'v0.8.0-pre.1' $true))
+$s = State 'v0.8.0-pre.1' '2026-06-01' @((Rel 'v0.8.0-pre.1' '2026-06-02' $true), (Rel 'v0.8.0-pre.2' '2026-06-10' $true))
+Check 'on a pre-release, a later pre-release is an update' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0-pre.2')
+$s = State 'v0.8.0-pre.2' '2026-06-10' @((Rel 'v0.8.0-pre.2' '2026-06-11' $true), (Rel 'v0.8.0' '2026-07-01'))
+Check 'on a pre-release, the full release that follows is an update' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0')
+$s = State 'v0.7' '2026-05-01' @(Rel 'v0.8.0-pre.1' '2026-06-02' $true)
 Check 'no full release yet: says so and names the pre-release' ($s.Result -eq 'NoRelease' -and $s.NewerPre -eq 'v0.8.0-pre.1')
-$s = State 'v0.9.0' @((Rel 'v0.9.0' $false '2026-03-01')) '2026-01-01'
-Check 'a build of a release is compared by version, whatever the dates say' ($s.Result -eq 'UpToDate')
-
-Microsoft.PowerShell.Utility\Write-Host 'T: a development build is compared by date, not by number'
-$s = State 'v0.7-34-g45e86244' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-06-01'
-Check 'built before the newest release was published: the release is newer' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0' -and -not $s.IsRelease)
-$s = State 'v0.7-34-g45e86244' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-08-01'
-Check 'built after it: nothing newer' ($s.Result -eq 'UpToDate')
-$s = State 'v0.9.0-3-gabcdef12' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-06-01'
-Check 'the number in its name does not count: an older build named after a higher tag still gets the release' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0')
-$s = State 'v0.8.0-3-gabcdef12' @((Rel 'v0.8.0' $false '2026-07-01'), (Rel 'v0.9.0' $false '2026-09-01'), (Rel 'v0.8.1' $false '2026-10-01')) '2026-09-15'
-Check 'it is compared with the highest release, not the one published last' ($s.Result -eq 'UpToDate' -and $s.Newest -eq 'v0.9.0')
-$s = State 'Unknown' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-06-01'
-Check 'a build that names no tag at all is a development build too' ($s.Result -eq 'Newer' -and -not $s.IsRelease)
-$s = State 'v0.8.0-3-gabcdef12' @((Rel 'v0.8.0' $false '2026-07-01'))
-Check 'a build without a date: cannot be told' ($s.Result -eq 'Unknown' -and $s.Newest -eq 'v0.8.0')
-$s = State 'v0.8.0-3-gabcdef12' @((Rel 'v0.8.0')) '2026-06-01'
+$s = State 'v0.8.0' '' @(Rel 'v0.9.0' '2026-07-01')
+Check 'a build without a date: cannot be told' ($s.Result -eq 'Unknown' -and $s.Newest -eq 'v0.9.0')
+$s = State 'v0.8.0' '2026-06-01' @(Rel 'v0.9.0')
 Check 'a release without a date: cannot be told' ($s.Result -eq 'Unknown')
-$s = State 'v0.8.0-3-gabcdef12' @((Rel 'v0.8.0-pre.1' $true '2026-07-01')) '2026-06-01'
+$s = State 'v0.8.0' '' @(Rel 'v0.8.0')
+Check 'the same release needs no dates to be up to date' ($s.Result -eq 'UpToDate')
+
+Microsoft.PowerShell.Utility\Write-Host 'T: the same rule for a development build'
+$s = State 'v0.7-34-g45e86244' '2026-06-01' @(Rel 'v0.8.0' '2026-07-01')
+Check 'built before the latest release was published: the release is newer' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0' -and -not $s.IsRelease)
+$s = State 'v0.7-34-g45e86244' '2026-08-01' @(Rel 'v0.8.0' '2026-07-01')
+Check 'built after it: nothing newer' ($s.Result -eq 'UpToDate')
+$s = State 'v0.9.0-3-gabcdef12' '2026-06-01' @(Rel 'v0.8.0' '2026-07-01')
+Check 'the number in its name does not count' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0')
+$s = State 'Unknown' '2026-06-01' @(Rel 'v0.8.0' '2026-07-01')
+Check 'a build that names no tag at all is treated the same' ($s.Result -eq 'Newer' -and -not $s.IsRelease)
+$s = State 'v0.8.0-3-gabcdef12' '2026-06-01' @(Rel 'v0.8.0-pre.1' '2026-07-01' $true)
 Check 'only a pre-release exists: no release to move to, the pre-release is named' ($s.Result -eq 'NoRelease' -and $s.NewerPre -eq 'v0.8.0-pre.1')
-$s = State 'v0.8.0-3-gabcdef12' @((Rel 'v0.8.0' $false '2026-07-01'), (Rel 'v0.9.0-pre.1' $true '2026-07-15')) '2026-08-01'
+$s = State 'v0.8.0-3-gabcdef12' '2026-08-01' @((Rel 'v0.8.0' '2026-07-01'), (Rel 'v0.9.0-pre.1' '2026-07-15' $true))
 Check 'a pre-release older than the build is not named' ($s.Result -eq 'UpToDate' -and -not $s.NewerPre)
 
 Microsoft.PowerShell.Utility\Write-Host 'S: the update itself (the release is a stand-in that writes down how it was called)'
@@ -269,11 +274,12 @@ function Test-EngineInstalled { return [bool]$global:Installed }
 function Show-Status { }
 function FakeArgs { ([IO.File]::ReadAllText((Join-Path $fake 'args.txt'))).Trim() }
 function Main([string]$action, [string]$asked = '') { $script:Action = $action; $script:AskedTag = $asked; $global:Fetched = $null; $State.InstallOk = $false; Remove-Item (Join-Path $fake 'args.txt') -ErrorAction SilentlyContinue; Invoke-Main }
+$older = @((Rel 'v0.8.0' '2026-06-02'), (Rel 'v0.9.0' '2026-07-01'))
 Set-FakeRelease 0
 $global:HasUm = $true; $global:HasEndp = $false
-[void](State 'v0.8.0-pre.1' @((Rel 'v0.8.0-pre.1' $true), (Rel 'v0.8.0-pre.2' $true)))
+[void](State 'v0.8.0' '2026-06-01' $older)
 Main 'Update'
-Check 'the newer release is fetched' ($global:Fetched -eq 'v0.8.0-pre.2')
+Check 'the newer release is fetched' ($global:Fetched -eq 'v0.9.0')
 Check 'its own setup installs it, with the parts that were installed' ((FakeArgs) -eq '-Action Install -Extras None -WithUmWrap')
 Check 'reports success' ($State.InstallOk -eq $true -and $State.ExitCode -eq 0)
 $global:HasUm = $true; $global:HasEndp = $true
@@ -286,38 +292,109 @@ Set-FakeRelease 1
 Main 'Update'
 Check 'the new setup fails: reported as a failure' ($State.InstallOk -eq $false -and $State.ExitCode -eq 1)
 Set-FakeRelease 0
-[void](State 'v0.8.0-pre.2' @((Rel 'v0.8.0-pre.1' $true), (Rel 'v0.8.0-pre.2' $true)))
+[void](State 'v0.9.0' '2026-06-30' $older)
 Main 'Update'
-Check 'already the newest: nothing is fetched, and that is a success' ($null -eq $global:Fetched -and $State.ExitCode -eq 0)
-Main 'Update' 'v0.8.0-pre.1'
-Check 'a release named with -Tag is installed even when it is older' ($global:Fetched -eq 'v0.8.0-pre.1' -and $State.InstallOk -eq $true -and $State.ExitCode -eq 0)
-[void](State 'v0.7-34-g45e86244' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-06-01')
+Check 'already the latest: nothing is fetched, and that is a success' ($null -eq $global:Fetched -and $State.ExitCode -eq 0)
+Main 'Update' 'v0.8.0'
+Check 'a release named with -Tag is installed even when it is older' ($global:Fetched -eq 'v0.8.0' -and $State.InstallOk -eq $true -and $State.ExitCode -eq 0)
+[void](State 'v0.7-34-g45e86244' '2026-06-01' @(Rel 'v0.8.0' '2026-07-01'))
 Main 'Update'
 Check 'a development build older than the release is updated to it' ($global:Fetched -eq 'v0.8.0' -and $State.ExitCode -eq 0)
 Main 'CheckUpdate'
 Check 'and CheckUpdate says so (exit code 2)' ($State.ExitCode -eq 2)
-[void](State 'v0.7-34-g45e86244' @((Rel 'v0.8.0' $false '2026-07-01')) '2026-08-01')
+[void](State 'v0.7-34-g45e86244' '2026-08-01' @(Rel 'v0.8.0' '2026-07-01'))
 Main 'Update'
 Check 'a development build newer than the release is left alone' ($null -eq $global:Fetched -and $State.ExitCode -eq 0)
-[void](State 'v0.7-34-g45e86244' @((Rel 'v0.8.0')) '2026-06-01')
+[void](State 'v0.7-34-g45e86244' '2026-06-01' @(Rel 'v0.8.0'))
 Main 'Update'
 Check 'when it cannot be told which is newer, nothing is replaced without -Tag' ($null -eq $global:Fetched -and $State.ExitCode -eq 2)
-[void](State '' @((Rel 'v0.8.0')))
+[void](State '' '' @(Rel 'v0.8.0' '2026-06-02'))
 Main 'Update'
 Check 'not installed: Update refuses' ($null -eq $global:Fetched -and $State.ExitCode -eq 1)
 Main 'Update' 'v0.8.0'
 Check 'not installed: Update -Tag refuses too' ($null -eq $global:Fetched -and $State.ExitCode -eq 1)
 function Test-Admin { return $false }
-[void](State 'v0.8.0-pre.1' @((Rel 'v0.8.0-pre.1' $true), (Rel 'v0.8.0-pre.2' $true)))
+[void](State 'v0.8.0' '2026-06-01' $older)
 Main 'CheckUpdate'
 Check 'CheckUpdate needs no administrator rights; exit code 2 means an update is available' ($State.ExitCode -eq 2 -and $null -eq $global:Fetched)
-[void](State 'v0.8.0-pre.2' @((Rel 'v0.8.0-pre.2' $true)))
+[void](State 'v0.9.0' '2026-06-30' $older)
 Main 'CheckUpdate'
 Check 'CheckUpdate: exit code 0 when up to date' ($State.ExitCode -eq 0)
 function Get-ReleaseTags { throw 'no network' }
 Main 'CheckUpdate'
 Check 'CheckUpdate: GitHub cannot be reached is a failure, not "up to date"' ($State.ExitCode -eq 1)
 $script:Action = 'Status'; $script:AskedTag = ''
+
+Microsoft.PowerShell.Utility\Write-Host 'V: release folders the script downloaded are removed, and nothing else'
+$mine = Join-Path $tmp ('setupmenu-' + ('a' * 32)); $started = Join-Path $tmp ('setupmenu-' + ('b' * 32)); $other = Join-Path $tmp 'somebody-elses-folder'
+New-Item -ItemType Directory -Force -Path $mine, $started, $other | Out-Null
+$State.Temp = @($mine, $started, $other); $State.Started = $started
+Remove-Downloads
+Check 'a folder it downloaded is gone' (-not (Test-Path $mine))
+Check 'the folder of the copy it started with administrator rights stays' (Test-Path $started)
+Check 'a folder that does not have the name it gives its downloads is never touched' (Test-Path $other)
+$State.Temp = @(); $State.Started = $null
+
+Microsoft.PowerShell.Utility\Write-Host 'W: who may sign in over Remote Desktop (the accounts, the group and the rights are stand-ins)'
+$global:Accounts = @([pscustomobject]@{ Name = 'boss'; Sid = 'S-1-5-21-1-1001' }, [pscustomobject]@{ Name = 'ann'; Sid = 'S-1-5-21-1-1002' }, [pscustomobject]@{ Name = 'bob'; Sid = 'S-1-5-21-1-1003' })
+function Get-LocalAccounts { return $global:Accounts }
+function Test-RdpUsersGroup { return $global:HasGroup }
+function Get-GroupSids([string]$Sid) { if ($Sid -eq $AdminsSid) { return @('S-1-5-21-1-1001') }; return @($global:GroupMembers) }
+function Get-RightHolders { return @($AdminsSid, $RdpUsersSid) + @($global:Rights) }
+function Grant-RdpRight([string]$Sid) { $global:Rights = @(@($global:Rights) + $Sid | Select-Object -Unique) }
+function Revoke-RdpRight([string]$Sid) { $global:Rights = @($global:Rights | Where-Object { $_ -ne $Sid }) }
+function Add-LocalGroupMember { param($SID, $Member) $global:GroupMembers = @($global:GroupMembers) + $Member }
+# The listener's permission lists live in two registry values: stand-ins that keep them in memory
+$global:DefaultSddl = 'O:SYG:SYD:(A;;CC;;;IU)(A;;0xf03bf;;;SY)(A;;CCSWLOSDRCWDWO;;;LS)(A;;CCLO;;;NS)(A;;0xf03bf;;;BA)(A;;CCWPCR;;;RD)'
+$global:OwnSddl = $null
+function Get-ListenerSd([string]$Name) { $s = if ($Name -eq 'Security') { $global:OwnSddl } else { $global:DefaultSddl }; if ($s) { New-Object Security.AccessControl.RawSecurityDescriptor $s } }
+function Set-ListenerSd($Sd) { $global:OwnSddl = if ($Sd) { $Sd.GetSddlForm('All') } else { $null } }
+function Remove-LocalGroupMember { param($SID, $Member) $global:GroupMembers = @($global:GroupMembers | Where-Object { $_ -ne $Member }) }
+function How([string]$name) { (Get-RemoteUsers | Where-Object { $_.Name -eq $name }).How }
+function Flip([string]$name) { Switch-RemoteUser (Get-RemoteUsers | Where-Object { $_.Name -eq $name }) }
+$global:HasGroup = $true; $global:GroupMembers = @('S-1-5-21-1-1002'); $global:Rights = @()
+Check 'an administrator, a member of the group and an account that is neither are told apart' ((How 'boss') -eq 'Admin' -and (How 'ann') -eq 'Group' -and (How 'bob') -eq 'No')
+Check 'the summary names who may and who may not' ((Format-RemoteUsers) -eq 'boss (administrator), ann; not allowed: bob')
+Flip 'bob'
+Check 'with the group: allowing an account puts it in the group, not a right of its own' ((How 'bob') -eq 'Group' -and $global:Rights.Count -eq 0)
+Flip 'bob'
+Check 'and stopping it takes it out again' ((How 'bob') -eq 'No' -and $global:GroupMembers -notcontains 'S-1-5-21-1-1003')
+Flip 'boss'
+Check 'an administrator is left as it is' ((How 'boss') -eq 'Admin' -and $global:Rights.Count -eq 0)
+$global:HasGroup = $false; $global:GroupMembers = @(); $global:Rights = @()
+Check 'Windows Home (no group): only the administrator may' ((How 'boss') -eq 'Admin' -and (How 'ann') -eq 'No' -and (How 'bob') -eq 'No')
+Check 'the listener has no permission list of its own to begin with' ($null -eq $global:OwnSddl -and @(Get-ListenerSids).Count -eq 0)
+Flip 'ann'
+Check 'allowing an account gives it the right itself' ((How 'ann') -eq 'Right' -and $global:Rights -contains 'S-1-5-21-1-1002')
+Check 'and a place on the listener''s list: the default list plus this account, with user access' ($global:OwnSddl -eq ($global:DefaultSddl + '(A;;CCWPCR;;;S-1-5-21-1-1002)'))
+Check 'the rights this script gave are the ones that are not Administrators or the group' ((@(Get-DirectGrants) -join ',') -eq 'S-1-5-21-1-1002')
+Flip 'bob'
+Check 'a second account is added to the same list' ((How 'bob') -eq 'Right' -and $global:OwnSddl -eq ($global:DefaultSddl + '(A;;CCWPCR;;;S-1-5-21-1-1002)(A;;CCWPCR;;;S-1-5-21-1-1003)'))
+Flip 'ann'
+Check 'stopping one takes its right and its place away, and leaves the other' ((How 'ann') -eq 'No' -and (How 'bob') -eq 'Right' -and $global:OwnSddl -eq ($global:DefaultSddl + '(A;;CCWPCR;;;S-1-5-21-1-1003)'))
+Flip 'bob'
+Check 'with the last one gone the listener has no list of its own again' ((How 'bob') -eq 'No' -and $null -eq $global:OwnSddl -and @(Get-DirectGrants).Count -eq 0)
+$global:Rights = @('S-1-5-21-1-1002')
+Check 'the right alone is not enough: the account counts as not allowed' ((How 'ann') -eq 'No')
+Flip 'ann'
+Check 'and allowing it completes what is missing' ((How 'ann') -eq 'Right' -and @($global:Rights).Count -eq 1 -and (Get-ListenerSids) -contains 'S-1-5-21-1-1002')
+Flip 'ann'
+
+Microsoft.PowerShell.Utility\Write-Host 'X: what Windows Firewall allows (the rules are stand-ins)'
+function Get-NetFirewallRule { param($Name, $DisplayName, $ErrorAction) $want = if ($DisplayName) { @('rdpwinst') } else { @($Name) }; return @($global:Rules | Where-Object { $want -contains $_.Name }) }
+function FwRule([string]$name, [bool]$enabled) { [pscustomobject]@{ Name = $name; Enabled = $(if ($enabled) { 'True' } else { 'False' }) } }
+function FwState($rules) { $global:Rules = @($rules); return (& $realFirewallState) }
+$fw = FwState @()
+Check 'no Remote Desktop rule of any kind (stock Windows Home): blocked, and said so' (-not $fw.Open -and $fw.Text -match 'no rule lets Remote Desktop in')
+$fw = FwState @((FwRule $BuiltinFwRules[0] $true), (FwRule $BuiltinFwRules[1] $true))
+Check 'Windows'' own rules on: allowed' ($fw.Open -and $fw.Text -match "Windows' own")
+$fw = FwState @((FwRule $BuiltinFwRules[0] $false), (FwRule $BuiltinFwRules[1] $false))
+Check 'Windows'' own rules there but off: blocked, and said so' (-not $fw.Open -and $fw.Text -match 'switched off')
+$fw = FwState @((FwRule $OwnFwRules[0] $true), (FwRule $OwnFwRules[1] $true))
+Check 'only this setup''s rules (Windows Home with it installed): allowed' ($fw.Open -and $fw.Text -match "this setup's own rules")
+$fw = FwState @(FwRule 'rdpwinst' $true)
+Check 'only the rules RDPWInst left: allowed' ($fw.Open -and $fw.Text -match 'RDPWInst')
+Remove-Item function:Get-NetFirewallRule
 
 Microsoft.PowerShell.Utility\Write-Host 'U: the question before a restart'
 function Read-Host { return $global:Typed }

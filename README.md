@@ -11,6 +11,8 @@ Windows 10 and 11 normally allow one Remote Desktop session: a second person sig
 
 **Current version: [v0.8.0-pre.2](https://github.com/iamromulan/TermServ-Manager/releases/tag/v0.8.0-pre.2), a pre-release.** The engine and the setup are finished and tested. The background service and the GUI that give the project its name are not built yet ([what is planned](#what-is-planned)).
 
+On `main` and not in a release yet: Windows Home support (the firewall and who may sign in), the menu in colour and gone over, updates decided by date.
+
 ## What you get
 
 - **Several Remote Desktop sessions at once** on Windows 10 and 11: x64, 32-bit and ARM64.
@@ -55,11 +57,13 @@ What Install does:
 - Removes any earlier RDP Wrapper, TermWrap or TermServ Manager install first, with a backup in `%ProgramData%\TermServ-Manager\backups`.
 - Copies the engine to `%ProgramFiles%\TermServ-Manager` and points the Remote Desktop service at it. No reboot. `SetupMenu.cmd` is copied there too, so the menu is still at hand after the download is deleted.
 - On Home and Server editions it also installs UmWrap (camera and USB redirection) and EndpWrap (audio recording redirection). EndpWrap is copied into the Windows system folder, because Windows loads it by name; Uninstall removes it again.
+- On Windows Home it opens Windows Firewall for Remote Desktop with two rules of its own, because Home has none. Uninstall removes them. On the other editions it leaves the firewall alone.
 - Checks that the engine is loaded and that Remote Desktop is listening. If not, it puts the stock Windows service back by itself, so a failed install leaves normal single-session Remote Desktop, not a dead one.
 
 **Uninstall** (option 4) goes back to stock Windows. It never turns Remote Desktop off.
 
-**Settings** (option 3) switches Remote Desktop, one session per user, Network Level Authentication and device redirection on or off. Settings controlled by Group Policy are shown as locked.
+**Settings** (option 3) switches Remote Desktop, one session per user, Network Level Authentication and device redirection on or off. Settings controlled by Group Policy are shown as locked. It also has **Who may sign in over Remote Desktop**: the accounts of the computer, each allowed or not. Administrators always are. Allowing another account puts it in the "Remote Desktop Users" group; Windows Home has no such group, so there the account is given what that group would give it.
+
 
 From a script or a command line, the same actions run without questions:
 
@@ -82,10 +86,9 @@ A build that is not a release (one you built yourself, or a test build) is a **d
 
 **Update** (option 5) asks GitHub which releases exist and compares the newest with what is installed. If there is a newer one, it asks first, then downloads it, checks its SHA-256 and lets the new release's own `SetupMenu.cmd` install it over the old one. UmWrap and EndpWrap stay installed if they were, and are not added if they were not. Like Install, it restarts the Remote Desktop service, so Remote Desktop sessions are disconnected for a moment.
 
-What counts as newer:
+What counts as newer is decided by date, for every build: **the latest release is newer when it was published after the build you have installed was made**, and not otherwise. That goes for a release and for a development build alike; the version number plays no part. If the latest release is the one you have, you are up to date.
 
-- **A release is installed:** a release with a higher version number. A pre-release is mentioned, not installed (unless you are on a pre-release yourself).
-- **A development build is installed:** the newest release, if it was published after your build was made. If your build is the more recent of the two, there is nothing newer. The number in the build's name plays no part.
+- A pre-release is only offered to someone who is on a pre-release. For everyone else it is mentioned, not installed.
 - Nothing checks or updates by itself. That comes with the service and the tray icon.
 
 From a script:
@@ -118,6 +121,8 @@ If a new Windows build breaks something, the table under [Compatibility](#compat
 
 - **Remote Desktop stopped working after an install.** The setup puts stock Windows back by itself when its own checks fail. If you ever need to do it by hand, sign in at the computer and run `SetupMenu.cmd`, option 4.
 - **An antivirus removed `TermWrap.dll`.** Antivirus products sometimes flag Remote Desktop wrappers. Without the file the Remote Desktop service cannot start: sign in at the computer and run Uninstall to get stock Remote Desktop back, then decide whether to allow the file. Microsoft Defender has not flagged it in testing.
+- **Someone cannot sign in: "not authorized for remote login".** Only administrators and accounts you have allowed may sign in over Remote Desktop. Allow the account under Settings, "Who may sign in over Remote Desktop". On Windows Home this is the only place to do it.
+- **It is installed, but other computers cannot connect.** The Status page has a "Windows Firewall" line that says whether Remote Desktop is let in. On Windows Home the setup adds the rules itself; on the other editions switching Remote Desktop on under Settings enables Windows' own.
 - **A second sign-in takes over the first.** Check the Status page: the engine report should say every change was applied. Then check Settings: "One session per user" ON means the *same account* signing in again takes over its own session; different accounts each get their own.
 
 ## Compatibility
@@ -142,19 +147,20 @@ What is proven, and what is not, as of v0.8.0-pre.2:
 | | x64 | 32-bit | ARM64 |
 |---|---|---|---|
 | Changes found in pinned Windows files, on every change | 24 builds, Windows 10 1809 to Insider | 11 builds, Windows 10 1809 onward | 15 builds, Windows 10 to Windows 11 24H2 |
-| Installed from the release zip on a real Windows, then uninstalled | Every change and every release: Windows Server 2025 | By hand: Windows 10 LTSC 2021, 2026-12-25 | Every change and every release: Windows 11 |
+| Installed from the release zip on a real Windows, then uninstalled | Every change and every release: Windows Server 2025. By hand: Windows 11 Home, 2026-12-26 | By hand: Windows 10 LTSC 2021, 2026-12-25 | Every change and every release: Windows 11 |
 | Installed by the setup downloading the release itself | Every release | By hand, 2026-12-26 | Every release |
 | Updated in place with `-Action Update` | Every release (to itself) | By hand, 2026-12-26: from the previous pre-release to this one | Every release (to itself) |
-| Two different users signed in over Remote Desktop at once | Shown with one at the console and one remote, 2026-12-20; two remote users not yet | Yes, 2026-12-25 (with v0.8.0-pre.1) | Not yet shown by a test |
+| Two different users signed in over Remote Desktop at once | Yes, 2026-12-26: Windows 11 Home, an administrator and a standard account | Yes, 2026-12-25 | Not yet shown by a test |
+| The menu itself, driven like a person would (answers fed in) | Not yet | Yes, 2026-12-26: install, settings, repair, update, uninstall | Not yet |
 | In daily use | A Windows 11 Enterprise server since 2026-12-20 | No | No |
 
 Notes:
 
 - **The pinned builds** are 50 real copies of `termsrv.dll`, `umrdp.dll` and `rdpendp.dll`, downloaded from Microsoft on each run. For each one the test knows exactly which bytes should change.
 - **The real installs** check the things only a running Windows can show: the Remote Desktop service starts with the engine loaded, the engine reports every change applied from inside the service, UmWrap does the same inside its service, EndpWrap loads into 64-bit and 32-bit programs, and Uninstall leaves nothing behind.
-- **The two-user test** on 32-bit Windows 10: on stock Windows the second user was turned away; with TermServ Manager both stayed signed in. The engine makes the same changes on x64 and ARM64, but that test has only been run on 32-bit so far.
+- **The two-user tests.** On stock 32-bit Windows 10 the second user was turned away; with TermServ Manager both stayed signed in. Stock Windows 11 Home accepts no Remote Desktop connection at all; with TermServ Manager two users were signed in at once, the second one a standard account allowed through the Settings menu. The Home test ran on a customised Windows 11 25H2 image (its Windows files carry valid Microsoft signatures), not on an untouched Microsoft image.
 
-Not tested yet: recording audio, or using a camera or USB device, through a session (the changes that allow it are applied and checked, the devices themselves are not); a Home edition (the Home-only parts are tested on Server and Enterprise with `-Extras All`); Windows 10 1809 32-bit on a real machine.
+Not tested yet: recording audio, or using a camera or USB device, through a session (the changes that allow it are applied and checked, the devices themselves are not); two remote users at once on ARM64; Windows 10 1809 32-bit on a real machine.
 
 ## What is planned
 

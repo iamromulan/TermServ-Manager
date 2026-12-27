@@ -100,6 +100,18 @@ if ($loaded.Count) { Pass "TermWrap.dll is loaded in the service: $($loaded[0].F
 $installDir = Split-Path ([Environment]::ExpandEnvironmentVariables([string]$dll)) -Parent
 if (Test-Path -LiteralPath (Join-Path $installDir 'SetupMenu.cmd')) { Pass "SetupMenu.cmd is in the install folder ($installDir)" } else { Fail "SetupMenu.cmd is not in $installDir" }
 
+# Can other computers reach it? Windows Home has no Remote Desktop firewall rule: there the setup adds its own.
+$rdpOn = ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server').fDenyTSConnections -eq 0)
+$builtinRule = @(Get-NetFirewallRule -Name 'RemoteDesktop-UserMode-In-TCP' -ErrorAction SilentlyContinue)
+$ownRule = @(Get-NetFirewallRule -Name 'TermWrap-RemoteDesktop-In-TCP' -ErrorAction SilentlyContinue)
+if (-not $rdpOn) { '  (Remote Desktop is off here: the firewall is not checked)' }
+elseif ($builtinRule.Count) {
+    if ($ownRule.Count) { Fail 'the setup added a firewall rule although Windows has its own' }
+    else { Pass "Windows has its own Remote Desktop firewall rule (enabled: $($builtinRule[0].Enabled)); the setup left it alone" }
+}
+elseif ($ownRule.Count -and $ownRule[0].Enabled -eq 'True') { Pass 'this Windows has no Remote Desktop firewall rule of its own: the setup added one' }
+else { Fail 'no firewall rule lets Remote Desktop in, and the setup did not add one' }
+
 # What the engine says from inside the service
 $event = $null
 for ($i = 0; $i -lt 20 -and -not $event; $i++) {
@@ -197,6 +209,7 @@ $code = Invoke-Setup '-Action Uninstall'
 if ($code -ne 0) { Fail "the setup script reported a failed uninstall (exit code $code)" }
 $dll = Get-Raw $params 'ServiceDll'
 if ($dll -ieq '%SystemRoot%\System32\termsrv.dll') { Pass 'ServiceDll is stock again' } else { Fail "ServiceDll is $dll after uninstall" }
+if (@(Get-NetFirewallRule -Name 'TermWrap-RemoteDesktop-In-*' -ErrorAction SilentlyContinue).Count) { Fail "the setup's own firewall rules are still there" } else { Pass "none of the setup's own firewall rules are left" }
 $svc = Get-CimInstance Win32_Service -Filter "Name='TermService'"
 if ($svc.State -eq 'Running') { Pass 'TermService is running on stock' } else { Fail "TermService is $($svc.State) after uninstall" }
 if ($wantUm) {
