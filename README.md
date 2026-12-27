@@ -141,16 +141,16 @@ That table is for 64-bit (x64) Windows. The 32-bit and ARM64 files are checked o
 
 ## How it is tested
 
-What is proven, and what is not, as of v0.8. The tests marked "by hand" were run between 2026-12-25 and 2026-12-27 on the builds that became this release:
+What is proven, and what is not, as of v0.8:
 
 | | x64 | 32-bit | ARM64 |
 |---|---|---|---|
 | Changes found in pinned Windows files, on every change | 24 builds, Windows 10 1809 to Insider | 11 builds, Windows 10 1809 onward | 15 builds, Windows 10 to Windows 11 24H2 |
-| Installed from the release zip on a real Windows, then uninstalled | Every change and every release: Windows Server 2025. By hand: Windows 11 Home, 2026-12-26 | By hand: Windows 10 LTSC 2021, 2026-12-25 | Every change and every release: Windows 11 |
-| Installed by the setup downloading the release itself | Every release | By hand, 2026-12-26 | Every release |
-| Updated in place with `-Action Update` | Every release (to itself) | By hand, 2026-12-27: an older build found the newer release and updated to it | Every release (to itself) |
-| Two different users signed in over Remote Desktop at once | Yes, 2026-12-26: Windows 11 Home, an administrator and a standard account | Yes, 2026-12-25 | Not yet shown by a test |
-| The menu itself, driven like a person would (answers fed in) | Not yet | Yes, 2026-12-26: install, settings, repair, update, uninstall | Not yet |
+| Installed from the release zip on a real Windows, then uninstalled | Every change and every release: Windows Server 2025. By hand with v0.8: Windows 11 Home, 2026-12-27 | By hand with v0.8: Windows 10 LTSC 2021, 2026-12-27 | Every change and every release: Windows 11 |
+| Installed by the setup downloading the release itself | Every release | By hand with v0.8, 2026-12-27 | Every release |
+| Updated in place with `-Action Update` | Every release (to itself). By hand: Windows 11 Home, 2026-12-27 | By hand, 2026-12-27: an older build found a newer release and updated to it; v0.8 to itself | Every release (to itself) |
+| Two different users signed in over Remote Desktop at once | Yes, 2026-12-26: Windows 11 Home, an administrator and a standard account (a build two days before v0.8) | Yes, 2026-12-25 (the first pre-release) | Not yet shown by a test |
+| The menu itself, driven like a person would (answers fed in) | Windows 11 Home, 2026-12-26: settings, who may sign in, uninstall | Yes, 2026-12-26: install, settings, repair, update, uninstall | Not yet |
 | In daily use | A Windows 11 Enterprise server since 2026-12-20 | No | No |
 
 Notes:
