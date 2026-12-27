@@ -26,7 +26,8 @@
       * Fail to stock, never fail to dark. If Remote Desktop does not come back after the
         install, the script puts the stock Windows service back and restarts it.
       * It never turns Remote Desktop off by itself and leaves your settings alone
-        (NLA, port, firewall rules, one-session-per-user).
+        (NLA, port, firewall rules, one-session-per-user). One exception: Windows Home has no
+        firewall rule for Remote Desktop, so there the script adds its own, and removes it again.
 
     Restarting the Remote Desktop service disconnects every Remote Desktop session. Programs in
     those sessions keep running; people can reconnect after about half a minute.
@@ -148,6 +149,16 @@ $TsKey         = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
 $RdpTcp        = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
 $TsPolicy      = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
 $BuiltinFwRules = 'RemoteDesktop-UserMode-In-TCP', 'RemoteDesktop-UserMode-In-UDP'
+# Windows Home has no Remote Desktop firewall rules of its own. There the script adds these two.
+$OwnFwRules     = 'TermWrap-RemoteDesktop-In-TCP', 'TermWrap-RemoteDesktop-In-UDP'
+# Who may sign in over Remote Desktop: administrators and the members of the "Remote Desktop
+# Users" group. Windows Home has no such group. There an account needs two things of its own:
+# the right to sign in remotely, and a place on the permission list of the Remote Desktop
+# listener, with the access that group has (query, logon, connect).
+$AdminsSid   = 'S-1-5-32-544'
+$RdpUsersSid = 'S-1-5-32-555'
+$RdpRight    = 'SeRemoteInteractiveLogonRight'
+$UserAccess  = 0x121
 # TermWrap reports what it patched to the Application event log under this source
 $EventSource    = 'TermWrap'
 $EventSourceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$EventSource"
@@ -222,12 +233,13 @@ function Remove-AtReboot([string]$Path) {
         Initialize-Native
         if (Test-Path -LiteralPath $Path -PathType Container) {
             if (@(Get-ChildItem -LiteralPath $Path -Force).Count) { return $false }
-            return [TermWrapSetup.Native]::MoveFileExW($Path, $null, 4)    # MOVEFILE_DELAY_UNTIL_REBOOT
+            # ([NullString]::Value: a plain $null would reach the function as an empty string)
+            return [TermWrapSetup.Native]::MoveFileExW($Path, [NullString]::Value, 4)    # MOVEFILE_DELAY_UNTIL_REBOOT
         }
         if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
         $old = '{0}.{1}.old' -f $Path, [guid]::NewGuid().ToString('N').Substring(0, 8)
         Move-Item -LiteralPath $Path -Destination $old -Force
-        return [TermWrapSetup.Native]::MoveFileExW($old, $null, 4)
+        return [TermWrapSetup.Native]::MoveFileExW($old, [NullString]::Value, 4)
     } catch { return $false }
 }
 
@@ -407,6 +419,41 @@ function Get-RdpwinstFirewallRules {
     @(Get-NetFirewallRule -DisplayName 'Remote Desktop' -ErrorAction SilentlyContinue)
 }
 
+function Get-FirewallState([switch]$Quick) {
+    # Which Windows Firewall rules let Remote Desktop in: Windows' own, this script's, RDPWInst's, or none
+    # (no rules at all arrives here as $null, not as an empty list)
+    $on = { param($rules) @(@($rules) | Where-Object { $_ -and $_.Enabled -eq 'True' }).Count -gt 0 }
+    $builtin = @(Get-NetFirewallRule -Name $BuiltinFwRules -ErrorAction SilentlyContinue)
+    $own = @(Get-NetFirewallRule -Name $OwnFwRules -ErrorAction SilentlyContinue)
+    $text = $null
+    if (& $on $builtin) { $text = "allowed by Windows' own Remote Desktop rules" }
+    elseif (& $on $own) { $text = "allowed by this setup's own rules (this edition of Windows has none)" }
+    elseif (-not $Quick -and (& $on (Get-RdpwinstFirewallRules))) { $text = "allowed by RDPWInst's 'Remote Desktop' rules" }
+    $open = [bool]$text
+    if (-not $open) {
+        $text = if ($builtin.Count) { "Windows' Remote Desktop rules are switched off: other computers cannot connect" }
+                else { 'no rule lets Remote Desktop in: other computers cannot connect' }
+    }
+    [pscustomobject]@{ Open = $open; Text = $text }
+}
+
+function Remove-OwnFirewallRules {
+    Get-NetFirewallRule -Name $OwnFwRules -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+}
+
+function Open-RdpFirewall {
+    # Where Windows has no Remote Desktop rules of its own (Home), add two. Without them Remote
+    # Desktop listens, but no other computer can reach it. $true when the rules were added.
+    if (-not (Test-RdpEnabled)) { return $false }
+    if (@(Get-NetFirewallRule -Name $BuiltinFwRules -ErrorAction SilentlyContinue).Count) { return $false }
+    Remove-OwnFirewallRules
+    $port = Get-RdpPort
+    $about = "Added by $ProductName setup, because this edition of Windows has no Remote Desktop firewall rule of its own. Uninstall removes it."
+    New-NetFirewallRule -Name $OwnFwRules[0] -DisplayName "Remote Desktop - $ProductName (TCP-In)" -Description $about -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Profile Any | Out-Null
+    New-NetFirewallRule -Name $OwnFwRules[1] -DisplayName "Remote Desktop - $ProductName (UDP-In)" -Description $about -Direction Inbound -Action Allow -Protocol UDP -LocalPort $port -Profile Any | Out-Null
+    return $true
+}
+
 function Get-State {
     $termsrv = Join-Path $Sys32 'termsrv.dll'
     $sig = Get-AuthenticodeSignature -FilePath $termsrv
@@ -420,6 +467,7 @@ function Get-State {
         Files           = @($WrapperFiles | Where-Object { Test-Path -LiteralPath $_ })
         Tasks           = @(Get-WrapperTasks)
         FirewallRules   = @(Get-RdpwinstFirewallRules)
+        OwnFwRules      = @(Get-NetFirewallRule -Name $OwnFwRules -ErrorAction SilentlyContinue)
         RdpEnabled      = Test-RdpEnabled
     }
 }
@@ -435,6 +483,11 @@ function Show-Summary {
     $rdp = Get-RdpLine
     Write-Field 'Remote Desktop' $rdp.Text $rdp.Color 15 '  '
     if (-not $rdp.Enabled) { Write-Host '                   Nobody can connect until it is turned on: choose 3, Settings.' -ForegroundColor Yellow }
+    elseif (Test-Listener) {
+        # Listening, but is it reachable from other computers?
+        $fw = Get-FirewallState -Quick
+        if (-not $fw.Open) { Write-Host "                   Windows Firewall: $($fw.Text)." -ForegroundColor Yellow }
+    }
     Show-LastReport
     $extras = @()
     if ((Get-RawValue $UmRdpParams 'ServiceDll') -match 'UmWrap\.dll') { $extras += 'UmWrap (camera, USB)' }
@@ -490,9 +543,12 @@ function Show-Status {
     Write-Field 'termsrv.dll' ('{0}, signature {1}' -f $s.TermsrvVersion, $s.TermsrvSigned) $(if ($s.TermsrvSigned -eq 'Valid') { 'Green' } else { 'Red' })
     $rdp = Get-RdpLine
     Write-Field 'Remote Desktop' $rdp.Text $rdp.Color
+    $fw = Get-FirewallState
+    Write-Field 'Windows Firewall' $fw.Text $(if ($fw.Open) { 'Green' } elseif ($rdp.Enabled) { 'Yellow' } else { 'White' })
+    try { Write-Field 'Remote users' (Format-RemoteUsers) } catch { Write-Field 'Remote users' "could not be read: $($_.Exception.Message)" 'Yellow' }
     Write-Field 'Other sessions' ('{0} signed in' -f (Get-OtherSessionCount))
     Write-Field 'Wrapper folders' $(if ($s.Dirs.Count) { $s.Dirs -join '; ' } else { 'none' })
-    Write-Field 'Loose files' $(if ($s.Files.Count) { $s.Files -join '; ' } else { 'none' })
+    Write-Field 'In system folders' $(if ($s.Files.Count) { $s.Files -join '; ' } else { 'none' })
     Write-Field 'Scheduled tasks' $(if ($s.Tasks.Count) { ($s.Tasks | ForEach-Object { $_.TaskPath + $_.TaskName }) -join '; ' } else { 'none' }) $(if ($s.Tasks.Count) { 'Yellow' } else { 'White' })
     Write-Field 'RDPWInst fw rules' ([string]$s.FirewallRules.Count) $(if ($s.FirewallRules.Count) { 'Yellow' } else { 'White' })
     Write-Host ''
@@ -568,15 +624,19 @@ function Restart-UmRdpService {
 # ---------------------------------------------------------------------------------------------
 # Clean (back to stock)
 # ---------------------------------------------------------------------------------------------
-function Invoke-Clean {
+function Invoke-Clean([switch]$KeepUsers) {
+    # -KeepUsers: Install / repair starts from stock too, but the accounts that were allowed to sign
+    # in stay allowed. They are the user's choice, like the other settings.
     $s = Get-State
+    $grants = @()
+    if (-not $KeepUsers -and -not (Test-RdpUsersGroup)) { $grants = @(Get-DirectGrants) }
     $termHooked = -not (Test-SamePath $s.TermServiceDll $Stock.TermService)
     $umHooked   = -not (Test-SamePath $s.UmRdpServiceDll $Stock.UmRdpService)
     $audioHooked = ($s.AudioEnumerator -and $s.AudioEnumerator -ine $Stock.Audio)
     $loaded = @(Get-LoadedWrappers 'TermService')
     $hasSource = Test-Path -LiteralPath $EventSourceKey
     $dirty = $termHooked -or $umHooked -or $audioHooked -or $loaded.Count -or $s.Dirs.Count -or $s.Files.Count -or
-             $s.Tasks.Count -or $s.FirewallRules.Count -or ($s.TermsrvSigned -ne 'Valid') -or $hasSource
+             $s.Tasks.Count -or $s.FirewallRules.Count -or $s.OwnFwRules.Count -or $grants.Count -or ($s.TermsrvSigned -ne 'Valid') -or $hasSource
     if (-not $dirty) {
         Write-Ok 'Already stock: nothing to remove.'
         return
@@ -653,6 +713,18 @@ function Invoke-Clean {
                 Write-Bad "Could not remove $z (still in use?). Delete it after the next reboot."
             }
         }
+    }
+
+    if ($s.OwnFwRules.Count) {
+        Remove-OwnFirewallRules
+        Write-Ok "Removed this setup's own Remote Desktop firewall rules"
+    }
+    foreach ($sid in $grants) {
+        # Windows Home: the right an account was given under Settings, 6
+        $who = $sid
+        try { $who = (New-Object Security.Principal.SecurityIdentifier $sid).Translate([Security.Principal.NTAccount]).Value } catch { }
+        try { Revoke-RdpRight $sid; Remove-ListenerAccess $sid; Write-Ok "$who may no longer sign in over Remote Desktop (that was set under Settings, 6)" }
+        catch { Write-Bad "Could not take the right to sign in over Remote Desktop away from ${who}: $($_.Exception.Message)" }
     }
 
     if ($s.FirewallRules.Count) {
@@ -958,7 +1030,7 @@ function Invoke-Install {
     $State.InstallOk = $false
     $ok = $false
     try {
-        Invoke-Clean
+        Invoke-Clean -KeepUsers
         Write-Step "Copying files to $InstallDir"
         New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
         foreach ($f in 'TermWrap.dll', 'Zydis.dll', 'UmWrap.dll', $ScriptName) {
@@ -988,6 +1060,15 @@ function Invoke-Install {
         }
         if ($ok) {
             Write-Ok "$ProductName is installed and Remote Desktop is up."
+            if (Open-RdpFirewall) {
+                Write-Ok "Opened Windows Firewall for Remote Desktop (port $(Get-RdpPort)): this edition of Windows has no rule of its own for it."
+            } elseif ((Test-RdpEnabled) -and -not (Get-FirewallState).Open) {
+                Write-Bad "Windows Firewall: $((Get-FirewallState).Text). Under Settings, switch Remote Desktop off and on again to enable the rules."
+            }
+            if (-not (Test-RdpUsersGroup)) {
+                Write-Host '[i] On this edition of Windows only administrators may sign in over Remote Desktop,' -ForegroundColor Cyan
+                Write-Host '    until other accounts are allowed: Settings, 6 (Who may sign in over Remote Desktop).' -ForegroundColor Cyan
+            }
             # What the engine itself says about this termsrv.dll
             $rep = Get-LastReport
             if ($rep -and $rep.Current) {
@@ -1072,10 +1153,178 @@ function Switch-Setting($Setting) {
     }
     $value = if ($turnOn) { $Setting.On } else { $Setting.Off }
     Set-ItemProperty -Path $Setting.Key -Name $Setting.Name -Value $value -Type DWord
-    if ($Setting.Name -eq 'fDenyTSConnections' -and $turnOn) {
-        Get-NetFirewallRule -Name $BuiltinFwRules -ErrorAction SilentlyContinue | Enable-NetFirewallRule
+    if ($Setting.Name -eq 'fDenyTSConnections') {
+        if ($turnOn) {
+            Get-NetFirewallRule -Name $BuiltinFwRules -ErrorAction SilentlyContinue | Enable-NetFirewallRule
+            if (Open-RdpFirewall) { Write-Ok "Opened Windows Firewall for Remote Desktop (port $(Get-RdpPort))." }
+        } else {
+            Remove-OwnFirewallRules
+        }
     }
     Write-Ok ("{0}: {1}" -f $Setting.Label, $(if ($turnOn) { 'ON' } else { 'OFF' }))
+}
+
+# ---- Who may sign in over Remote Desktop
+function Initialize-Lsa {
+    if ('TermWrapSetup.Lsa' -as [type]) { return }
+    Add-Type -Namespace TermWrapSetup -Name Lsa -UsingNamespace System.Security.Principal -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential)] struct ATTR { public int Length; public IntPtr Root; public IntPtr Name; public int Attributes; public IntPtr Sd; public IntPtr Qos; }
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct USTR { public ushort Length; public ushort MaximumLength; [MarshalAs(UnmanagedType.LPWStr)] public string Buffer; }
+[DllImport("advapi32")] static extern uint LsaOpenPolicy(IntPtr system, ref ATTR attributes, int access, out IntPtr policy);
+[DllImport("advapi32")] static extern uint LsaClose(IntPtr handle);
+[DllImport("advapi32")] static extern uint LsaFreeMemory(IntPtr buffer);
+[DllImport("advapi32")] static extern int LsaNtStatusToWinError(uint status);
+[DllImport("advapi32")] static extern uint LsaAddAccountRights(IntPtr policy, byte[] sid, USTR[] rights, int count);
+[DllImport("advapi32")] static extern uint LsaRemoveAccountRights(IntPtr policy, byte[] sid, bool all, USTR[] rights, int count);
+[DllImport("advapi32")] static extern uint LsaEnumerateAccountsWithUserRight(IntPtr policy, USTR[] right, out IntPtr buffer, out int count);
+static USTR[] Name(string s) { return new[] { new USTR { Buffer = s, Length = (ushort)(s.Length * 2), MaximumLength = (ushort)(s.Length * 2 + 2) } }; }
+static void Check(uint status) { if (status != 0) throw new System.ComponentModel.Win32Exception(LsaNtStatusToWinError(status)); }
+static IntPtr Open() { var a = new ATTR(); a.Length = Marshal.SizeOf(typeof(ATTR)); IntPtr h; Check(LsaOpenPolicy(IntPtr.Zero, ref a, 0x000F0FFF, out h)); return h; }
+static byte[] Bytes(string sid) { var s = new SecurityIdentifier(sid); var b = new byte[s.BinaryLength]; s.GetBinaryForm(b, 0); return b; }
+public static string[] Holders(string right) {
+    IntPtr h = Open();
+    try {
+        IntPtr buffer; int n;
+        uint status = LsaEnumerateAccountsWithUserRight(h, Name(right), out buffer, out n);
+        if (status == 0xC0000060 || status == 0x8000001A) return new string[0];   // nobody holds it
+        Check(status);
+        var r = new string[n];
+        for (int i = 0; i < n; i++) r[i] = new SecurityIdentifier(Marshal.ReadIntPtr(buffer, i * IntPtr.Size)).Value;
+        LsaFreeMemory(buffer);
+        return r;
+    } finally { LsaClose(h); }
+}
+public static void Grant(string sid, string right) { IntPtr h = Open(); try { Check(LsaAddAccountRights(h, Bytes(sid), Name(right), 1)); } finally { LsaClose(h); } }
+public static void Revoke(string sid, string right) { IntPtr h = Open(); try { Check(LsaRemoveAccountRights(h, Bytes(sid), false, Name(right), 1)); } finally { LsaClose(h); } }
+'@
+}
+
+function Get-RightHolders { Initialize-Lsa; return @([TermWrapSetup.Lsa]::Holders($RdpRight)) }
+function Grant-RdpRight([string]$Sid) { Initialize-Lsa; [TermWrapSetup.Lsa]::Grant($Sid, $RdpRight) }
+function Revoke-RdpRight([string]$Sid) { Initialize-Lsa; [TermWrapSetup.Lsa]::Revoke($Sid, $RdpRight) }
+function Test-RdpUsersGroup { return [bool](Get-LocalGroup -SID $RdpUsersSid -ErrorAction SilentlyContinue) }
+function Get-GroupSids([string]$Sid) {
+    try { return @(Get-LocalGroupMember -SID $Sid -ErrorAction Stop | ForEach-Object { $_.SID.Value }) } catch { return @() }
+}
+function Get-LocalAccounts { return @(Get-LocalUser | Where-Object { $_.Enabled } | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Sid = $_.SID.Value } }) }
+
+function Get-DirectGrants {
+    # Accounts that hold the right themselves, not through Administrators or the group.
+    # On Windows Home that is how this script lets an account in.
+    return @(Get-RightHolders | Where-Object { $_ -ne $AdminsSid -and $_ -ne $RdpUsersSid })
+}
+
+function Get-ListenerSd([string]$Name) {
+    # 'Security': the Remote Desktop listener's own permission list (normally it has none).
+    # 'DefaultSecurity': what every listener gets when it has none of its own.
+    $path = if ($Name -eq 'Security') { $RdpTcp } else { Split-Path $RdpTcp -Parent }
+    $bytes = Get-RawValue $path $Name
+    if (-not $bytes) { return $null }
+    return New-Object Security.AccessControl.RawSecurityDescriptor (([byte[]]$bytes), 0)
+}
+
+function Set-ListenerSd($Sd) {
+    if (-not $Sd) { Remove-ItemProperty -Path $RdpTcp -Name Security -ErrorAction SilentlyContinue; return }
+    $bytes = New-Object byte[] $Sd.BinaryLength
+    $Sd.GetBinaryForm($bytes, 0)
+    Set-ItemProperty -Path $RdpTcp -Name Security -Value $bytes -Type Binary
+}
+
+function Get-ListenerSids {
+    # Who is on the listener's own list with at least the access a remote user needs
+    $sd = Get-ListenerSd 'Security'
+    if (-not $sd) { return @() }
+    return @($sd.DiscretionaryAcl | Where-Object { [string]$_.AceQualifier -eq 'AccessAllowed' -and ($_.AccessMask -band $UserAccess) -eq $UserAccess } | ForEach-Object { $_.SecurityIdentifier.Value })
+}
+
+function Add-ListenerAccess([string]$Sid) {
+    # The listener's own list starts as a copy of the default one, plus this account
+    if ((Get-ListenerSids) -contains $Sid) { return }
+    $sd = Get-ListenerSd 'Security'
+    if (-not $sd) { $sd = Get-ListenerSd 'DefaultSecurity' }
+    if (-not $sd) { throw 'The Remote Desktop listener has no permission list to add the account to.' }
+    $ace = New-Object Security.AccessControl.CommonAce ([Security.AccessControl.AceFlags]::None, [Security.AccessControl.AceQualifier]::AccessAllowed, $UserAccess, (New-Object Security.Principal.SecurityIdentifier $Sid), $false, $null)
+    $sd.DiscretionaryAcl.InsertAce($sd.DiscretionaryAcl.Count, $ace)
+    Set-ListenerSd $sd
+}
+
+function Remove-ListenerAccess([string]$Sid) {
+    $sd = Get-ListenerSd 'Security'
+    if (-not $sd) { return }
+    for ($i = $sd.DiscretionaryAcl.Count - 1; $i -ge 0; $i--) {
+        if ($sd.DiscretionaryAcl[$i].SecurityIdentifier.Value -eq $Sid) { $sd.DiscretionaryAcl.RemoveAce($i) }
+    }
+    # Nothing of ours left on it: the listener goes back to having no list of its own
+    $default = Get-ListenerSd 'DefaultSecurity'
+    if ($default -and $sd.GetSddlForm('Access') -eq $default.GetSddlForm('Access')) { Set-ListenerSd $null } else { Set-ListenerSd $sd }
+}
+
+function Get-RemoteUsers {
+    # Every enabled local account, and how it may sign in over Remote Desktop:
+    #   Admin (always) | Group (member of Remote Desktop Users) | Right (Windows Home: holds the
+    #   right itself and is on the listener's list) | No
+    $admins = Get-GroupSids $AdminsSid
+    $group = if (Test-RdpUsersGroup) { Get-GroupSids $RdpUsersSid } else { @() }
+    $listed = @(Get-ListenerSids)
+    $direct = @(Get-DirectGrants | Where-Object { $listed -contains $_ })
+    foreach ($a in Get-LocalAccounts) {
+        $how = if ($admins -contains $a.Sid) { 'Admin' } elseif ($group -contains $a.Sid) { 'Group' } elseif ($direct -contains $a.Sid) { 'Right' } else { 'No' }
+        [pscustomobject]@{ Name = $a.Name; Sid = $a.Sid; How = $how }
+    }
+}
+
+function Format-RemoteUsers {
+    $users = @(Get-RemoteUsers)
+    $in = @($users | Where-Object { $_.How -ne 'No' } | ForEach-Object { if ($_.How -eq 'Admin') { "$($_.Name) (administrator)" } else { $_.Name } })
+    $out = @($users | Where-Object { $_.How -eq 'No' } | ForEach-Object { $_.Name })
+    $text = if ($in.Count) { $in -join ', ' } else { 'nobody' }
+    if ($out.Count) { $text += "; not allowed: $($out -join ', ')" }
+    return $text
+}
+
+function Switch-RemoteUser($User) {
+    switch ($User.How) {
+        'Admin' { Write-Bad "$($User.Name) is an administrator. Administrators may always sign in over Remote Desktop." }
+        'Group' { Remove-LocalGroupMember -SID $RdpUsersSid -Member $User.Sid; Write-Ok "$($User.Name) may no longer sign in over Remote Desktop." }
+        'Right' { Revoke-RdpRight $User.Sid; Remove-ListenerAccess $User.Sid; Write-Ok "$($User.Name) may no longer sign in over Remote Desktop." }
+        default {
+            # The usual way is the Remote Desktop Users group. Where Windows has no such group (Home),
+            # the account gets the right itself and a place on the listener's list.
+            if (Test-RdpUsersGroup) { Add-LocalGroupMember -SID $RdpUsersSid -Member $User.Sid }
+            else { Grant-RdpRight $User.Sid; Add-ListenerAccess $User.Sid }
+            Write-Ok "$($User.Name) may now sign in over Remote Desktop."
+        }
+    }
+}
+
+function Show-RemoteUsersMenu {
+    while ($true) {
+        $users = @(Get-RemoteUsers)
+        Write-Host ''
+        Write-Host '  Who may sign in over Remote Desktop' -ForegroundColor Cyan
+        Write-Host '  -----------------------------------'
+        for ($i = 0; $i -lt $users.Count; $i++) {
+            Write-Host ('  {0}) ' -f ($i + 1)) -NoNewline -ForegroundColor Cyan
+            Write-Host ('{0,-24} ' -f $users[$i].Name) -NoNewline -ForegroundColor White
+            switch ($users[$i].How) {
+                'Admin' { Write-Host 'allowed (administrator)' -ForegroundColor Green }
+                'No'    { Write-Host 'not allowed' -ForegroundColor Gray }
+                default { Write-Host 'allowed' -ForegroundColor Green }
+            }
+        }
+        Write-MenuItem '0' 'Back'
+        Write-Host ''
+        Write-Host '  Pick a number to allow an account, or to stop it. The accounts of this computer are listed;' -ForegroundColor Gray
+        Write-Host '  an account needs a password to sign in over Remote Desktop.' -ForegroundColor Gray
+        $c = Read-Line 'Choice'
+        if ($c -eq '0' -or $c -eq '') { return }
+        try {
+            if ($c -match '^\d+$' -and [int]$c -ge 1 -and [int]$c -le $users.Count) { Switch-RemoteUser $users[[int]$c - 1] }
+            else { Write-Bad "'$c' is not on the menu." }
+        } catch {
+            Write-Fail $_.Exception.Message
+        }
+    }
 }
 
 function Show-SettingsMenu {
@@ -1091,6 +1340,7 @@ function Show-SettingsMenu {
             Write-Host $(if ($st.Locked) { '  (set by Group Policy, cannot be changed here)' } else { '' }) -ForegroundColor Gray
         }
         Write-MenuItem '5' 'Restart the Remote Desktop service (applies everything now)'
+        Write-MenuItem '6' 'Who may sign in over Remote Desktop'
         Write-MenuItem '0' 'Back'
         Write-Host ''
         Write-Host '  Pick a number to switch a setting on or off. Changes apply to new connections.' -ForegroundColor Gray
@@ -1105,6 +1355,8 @@ function Show-SettingsMenu {
                 Switch-Setting $setting
             } elseif ($c -eq '5') {
                 if (Confirm-Restart 'This') { Restart-TermService } else { Write-Host 'Nothing changed.' }
+            } elseif ($c -eq '6') {
+                Show-RemoteUsersMenu
             } else {
                 Write-Bad "'$c' is not on the menu."
             }
