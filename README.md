@@ -86,9 +86,8 @@ A build that is not a release (one you built yourself, or a test build) is a **d
 
 **Update** (option 5) asks GitHub which releases exist and compares the newest with what is installed. If there is a newer one, it asks first, then downloads it, checks its SHA-256 and lets the new release's own `SetupMenu.cmd` install it over the old one. UmWrap and EndpWrap stay installed if they were, and are not added if they were not. Like Install, it restarts the Remote Desktop service, so Remote Desktop sessions are disconnected for a moment.
 
-What counts as newer is decided by date, for every build: **the latest release is newer when it was published after the build you have installed was made**, and not otherwise. That goes for a release and for a development build alike; the version number plays no part. If the latest release is the one you have, you are up to date.
+What counts as newer is decided by date, for every build: **the latest release is newer when it was published after the build you have installed was made**, and not otherwise. That goes for a release and for a development build alike; the version number plays no part, and neither does whether a release is marked as a pre-release. The latest release is simply the one published last. If it is the one you have, you are up to date.
 
-- A pre-release is only offered to someone who is on a pre-release. For everyone else it is mentioned, not installed.
 - Nothing checks or updates by itself. That comes with the service and the tray icon.
 
 From a script:

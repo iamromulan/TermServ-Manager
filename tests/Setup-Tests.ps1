@@ -223,7 +223,7 @@ Microsoft.PowerShell.Utility\Write-Host 'R: is there an update? One rule: the la
 function Day([string]$d) { if ($d) { return [DateTime]::SpecifyKind([DateTime]::ParseExact($d, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture), [DateTimeKind]::Utc) } }
 function Get-ReleaseTags { $global:Asked++; return $global:Releases }
 function Get-InstalledVersion { if ($global:Installed) { [pscustomobject]@{ Tag = $global:Installed; Commit = '0badc0de'; Built = (Day $global:Built); IsRelease = [bool](ConvertTo-Version $global:Installed) } } }
-function Rel([string]$t, [string]$published = '', [bool]$pre = $false) { [pscustomobject]@{ Tag = $t; Pre = $pre; Published = (Day $published) } }
+function Rel([string]$t, [string]$published = '') { [pscustomobject]@{ Tag = $t; Published = (Day $published) } }
 function State([string]$installed, [string]$built, $releases) { $global:Installed = $installed; $global:Built = $built; $global:Releases = @($releases); $global:Asked = 0; return Get-UpdateState }
 $s = State '' '' @(Rel 'v0.8.0' '2026-06-02')
 Check 'nothing installed: says so, and does not ask GitHub' ($s.Result -eq 'NotInstalled' -and $global:Asked -eq 0)
@@ -235,14 +235,16 @@ $s = State 'v0.9.0' '2026-07-01' @(Rel 'v0.8.0' '2026-06-02')
 Check 'the installed build is more recent than the latest release: nothing newer' ($s.Result -eq 'UpToDate')
 $s = State 'v0.9.0' '2026-07-01' @((Rel 'v0.9.0' '2026-07-02'), (Rel 'v0.8.1' '2026-08-01'), (Rel 'v0.8.0' '2026-06-02'))
 Check 'the date decides, not the number: the release published last is the latest' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.1')
-$s = State 'v0.8.0' '2026-06-01' @((Rel 'v0.8.0' '2026-06-02'), (Rel 'v0.9.0-pre.1' '2026-07-01' $true))
-Check 'on a full release, a pre-release is named but is not the update' ($s.Result -eq 'UpToDate' -and $s.NewerPre -eq 'v0.9.0-pre.1')
-$s = State 'v0.8.0-pre.1' '2026-06-01' @((Rel 'v0.8.0-pre.1' '2026-06-02' $true), (Rel 'v0.8.0-pre.2' '2026-06-10' $true))
-Check 'on a pre-release, a later pre-release is an update' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0-pre.2')
-$s = State 'v0.8.0-pre.2' '2026-06-10' @((Rel 'v0.8.0-pre.2' '2026-06-11' $true), (Rel 'v0.8.0' '2026-07-01'))
-Check 'on a pre-release, the full release that follows is an update' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0')
-$s = State 'v0.7' '2026-05-01' @(Rel 'v0.8.0-pre.1' '2026-06-02' $true)
-Check 'no full release yet: says so and names the pre-release' ($s.Result -eq 'NoRelease' -and $s.NewerPre -eq 'v0.8.0-pre.1')
+$s = State 'v0.8.0' '2026-06-01' @((Rel 'v0.8.0' '2026-06-02'), (Rel 'v0.9.0-pre.1' '2026-07-01'))
+Check 'a pre-release is a release like any other: published later, it is the update' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.9.0-pre.1')
+$s = State 'v0.8.0-pre.1' '2026-06-01' @((Rel 'v0.8.0-pre.1' '2026-06-02'), (Rel 'v0.8.0-pre.2' '2026-06-10'))
+Check 'from one pre-release to the next' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0-pre.2')
+$s = State 'v0.8.0-pre.2' '2026-06-10' @((Rel 'v0.8.0-pre.2' '2026-06-11'), (Rel 'v0.8.0' '2026-07-01'))
+Check 'from a pre-release to the release that follows' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0')
+$s = State 'v0.8.0-pre.2' '2026-06-10' @(Rel 'v0.8.0' '2026-07-01')
+Check 'the installed pre-release has been deleted and a release has taken its place: that release is the update' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0')
+$s = State 'v0.8.0' '2026-06-01' @()
+Check 'no release at all: says so' ($s.Result -eq 'NoRelease' -and $null -eq $s.Newest)
 $s = State 'v0.8.0' '' @(Rel 'v0.9.0' '2026-07-01')
 Check 'a build without a date: cannot be told' ($s.Result -eq 'Unknown' -and $s.Newest -eq 'v0.9.0')
 $s = State 'v0.8.0' '2026-06-01' @(Rel 'v0.9.0')
@@ -259,10 +261,10 @@ $s = State 'v0.9.0-3-gabcdef12' '2026-06-01' @(Rel 'v0.8.0' '2026-07-01')
 Check 'the number in its name does not count' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0')
 $s = State 'Unknown' '2026-06-01' @(Rel 'v0.8.0' '2026-07-01')
 Check 'a build that names no tag at all is treated the same' ($s.Result -eq 'Newer' -and -not $s.IsRelease)
-$s = State 'v0.8.0-3-gabcdef12' '2026-06-01' @(Rel 'v0.8.0-pre.1' '2026-07-01' $true)
-Check 'only a pre-release exists: no release to move to, the pre-release is named' ($s.Result -eq 'NoRelease' -and $s.NewerPre -eq 'v0.8.0-pre.1')
-$s = State 'v0.8.0-3-gabcdef12' '2026-08-01' @((Rel 'v0.8.0' '2026-07-01'), (Rel 'v0.9.0-pre.1' '2026-07-15' $true))
-Check 'a pre-release older than the build is not named' ($s.Result -eq 'UpToDate' -and -not $s.NewerPre)
+$s = State 'v0.8.0-3-gabcdef12' '2026-06-01' @(Rel 'v0.8.0-pre.1' '2026-07-01')
+Check 'only a pre-release exists, published after the build: it is the update' ($s.Result -eq 'Newer' -and $s.Newest -eq 'v0.8.0-pre.1')
+$s = State 'v0.8.0-3-gabcdef12' '2026-08-01' @((Rel 'v0.8.0' '2026-07-01'), (Rel 'v0.9.0-pre.1' '2026-07-15'))
+Check 'built after every release: nothing newer' ($s.Result -eq 'UpToDate' -and $s.Newest -eq 'v0.9.0-pre.1')
 
 Microsoft.PowerShell.Utility\Write-Host 'S: the update itself (the release is a stand-in that writes down how it was called)'
 $fake = Join-Path $tmp 'release'; New-Item -ItemType Directory -Force -Path $fake | Out-Null
