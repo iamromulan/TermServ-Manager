@@ -16,7 +16,7 @@ Windows 10 and 11 normally allow one Remote Desktop session: a second person sig
 
 - **Several Remote Desktop sessions at once** on Windows 10 and 11: x64, 32-bit and ARM64.
 - **No offsets to maintain.** The engine finds the places to change by itself every time the Remote Desktop service starts, so most Windows updates need nothing from you.
-- **Windows Home too.** Home has no Remote Desktop host, no firewall rule for it and no way to let a standard account sign in remotely. The setup supplies all three.
+- **Windows Home too.** Home has no Remote Desktop host, no firewall rule for it and no way to let a standard account sign in remotely. The setup supplies all three; the firewall rule only when you ask for it.
 - **Camera, USB and audio recording redirection on Home and Server editions**, which leave those out. Pro and Enterprise have them already.
 - **It fails safely.** If the engine cannot find or apply a change, Remote Desktop keeps working the way stock Windows does, with one session. It does not crash the service.
 - **It tells you what it did.** Every start writes a short report to the Windows Event Log, and the setup menu shows it.
@@ -58,7 +58,7 @@ What Install does:
 - Removes any earlier RDP Wrapper, TermWrap or TermServ Manager install first, with a backup in `%ProgramData%\TermServ-Manager\backups`.
 - Copies the engine to `%ProgramFiles%\TermServ-Manager` and points the Remote Desktop service at it. No reboot. `SetupMenu.cmd` is copied there too, so the menu is still at hand after the download is deleted.
 - On Home and Server editions it also installs UmWrap (camera and USB redirection) and EndpWrap (audio recording redirection). EndpWrap is copied into the Windows system folder, because Windows loads it by name; Uninstall removes it again.
-- On Windows Home it opens Windows Firewall for Remote Desktop with two rules of its own, because Home has none. Uninstall removes them. On the other editions it leaves the firewall alone.
+- Windows Home has no firewall rule for Remote Desktop, so there Remote Desktop works from the computer itself only. The menu asks during Install whether other computers should be able to connect, and adds two rules of its own only when you say yes. Settings, "Connections from other computers" switches them later, and Uninstall removes them. On the other editions it leaves the firewall alone.
 - Checks that the engine is loaded and that Remote Desktop is listening. If not, it puts the stock Windows service back by itself, so a failed install leaves normal single-session Remote Desktop, not a dead one.
 
 **Uninstall** (option 4) goes back to stock Windows. It never turns Remote Desktop off.
@@ -74,7 +74,7 @@ SetupMenu.cmd -Action Update
 SetupMenu.cmd -Action Uninstall
 ```
 
-`-Extras All` installs UmWrap and EndpWrap on any edition and `-Extras None` on none. `-Source 'C:\some folder'` takes the DLLs from that folder.
+`-Extras All` installs UmWrap and EndpWrap on any edition and `-Extras None` on none. `-Source 'C:\some folder'` takes the DLLs from that folder. `-Firewall Open` adds the firewall rule on Windows Home and `-Firewall Closed` removes it; without it nothing changes, and a new install adds none.
 
 To check a download: the SHA-256 of the zip is on its release page, and each release carries a build record you can verify with `gh attestation verify TermServ-Manager.zip --repo iamromulan/TermServ-Manager`.
 
@@ -121,7 +121,7 @@ If a new Windows build breaks something, the table under [Compatibility](#compat
 - **Remote Desktop stopped working after an install.** The setup puts stock Windows back by itself when its own checks fail. If you ever need to do it by hand, sign in at the computer and run `SetupMenu.cmd`, option 4.
 - **An antivirus removed `TermWrap.dll`.** Antivirus products sometimes flag Remote Desktop wrappers. Without the file the Remote Desktop service cannot start: sign in at the computer and run Uninstall to get stock Remote Desktop back, then decide whether to allow the file. Microsoft Defender has not flagged it in testing.
 - **Someone cannot sign in: "not authorized for remote login".** Only administrators and accounts you have allowed may sign in over Remote Desktop. Allow the account under Settings, "Who may sign in over Remote Desktop". On Windows Home this is the only place to do it.
-- **It is installed, but other computers cannot connect.** The Status page has a "Windows Firewall" line that says whether Remote Desktop is let in. On Windows Home the setup adds the rules itself; on the other editions switching Remote Desktop on under Settings enables Windows' own.
+- **It is installed, but other computers cannot connect.** The Status page has a "Windows Firewall" line that says whether Remote Desktop is let in. On Windows Home there is no rule until you ask for one: Settings, "Connections from other computers". On the other editions switching Remote Desktop on under Settings enables Windows' own.
 - **A second sign-in takes over the first.** Check the Status page: the engine report should say every change was applied. Then check Settings: "One session per user" ON means the *same account* signing in again takes over its own session; different accounts each get their own.
 
 ## Compatibility

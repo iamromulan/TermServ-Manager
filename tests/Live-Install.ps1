@@ -17,6 +17,9 @@
              to test a release.
     -Source  passed on to the script (a folder with the dlls). Default: none.
     -Tag     passed on to the script: the release to download when it has no dlls beside it.
+    -Firewall  passed on to the script (Keep, Open, Closed). It matters only where Windows has no
+             Remote Desktop firewall rule of its own (Home): the setup's rule must be there
+             after -Firewall Open and must not be there otherwise.
     -UpdateTag  after the install, also run "-Action Update -Tag <this>" and check that the
              release was installed over the first install, with the same parts. Downloads it.
 
@@ -29,6 +32,8 @@ param(
     [ValidateSet('Auto', 'All', 'None')]
     [string]$Extras = 'Auto',
     [switch]$WithUmWrap,
+    [ValidateSet('Keep', 'Open', 'Closed')]
+    [string]$Firewall = 'Keep',
     [string]$Tag,
     [string]$UpdateTag,
     [string]$Repo = (Split-Path $PSScriptRoot -Parent)
@@ -85,6 +90,7 @@ if ($wantUm) {
 "`n=== Install"
 $setupArgs = "-Action Install -Extras $Extras"
 if ($WithUmWrap) { $setupArgs += ' -WithUmWrap' }
+if ($Firewall -ne 'Keep') { $setupArgs += " -Firewall $Firewall" }
 if ($Source) { $setupArgs += " -Source '$Source'" }
 if ($Tag) { $setupArgs += " -Tag '$Tag'" }
 $code = Invoke-Setup $setupArgs
@@ -100,17 +106,23 @@ if ($loaded.Count) { Pass "TermWrap.dll is loaded in the service: $($loaded[0].F
 $installDir = Split-Path ([Environment]::ExpandEnvironmentVariables([string]$dll)) -Parent
 if (Test-Path -LiteralPath (Join-Path $installDir 'SetupMenu.cmd')) { Pass "SetupMenu.cmd is in the install folder ($installDir)" } else { Fail "SetupMenu.cmd is not in $installDir" }
 
-# Can other computers reach it? Windows Home has no Remote Desktop firewall rule: there the setup adds its own.
-$rdpOn = ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server').fDenyTSConnections -eq 0)
-$builtinRule = @(Get-NetFirewallRule -Name 'RemoteDesktop-UserMode-In-TCP' -ErrorAction SilentlyContinue)
-$ownRule = @(Get-NetFirewallRule -Name 'TermWrap-RemoteDesktop-In-TCP' -ErrorAction SilentlyContinue)
-if (-not $rdpOn) { '  (Remote Desktop is off here: the firewall is not checked)' }
-elseif ($builtinRule.Count) {
-    if ($ownRule.Count) { Fail 'the setup added a firewall rule although Windows has its own' }
-    else { Pass "Windows has its own Remote Desktop firewall rule (enabled: $($builtinRule[0].Enabled)); the setup left it alone" }
+# Can other computers reach it? Windows Home has no Remote Desktop firewall rule: there the setup
+# adds its own only when asked to (-Firewall Open), and never where Windows has its own.
+function Test-Firewall([string]$When) {
+    $builtinRule = @(Get-NetFirewallRule -Name 'RemoteDesktop-UserMode-In-TCP' -ErrorAction SilentlyContinue)
+    $ownRule = @(Get-NetFirewallRule -Name 'TermWrap-RemoteDesktop-In-*' -ErrorAction SilentlyContinue)
+    if ($builtinRule.Count) {
+        if ($ownRule.Count) { Fail "$When the setup has a firewall rule of its own although Windows has one" }
+        else { Pass "$When Windows has its own Remote Desktop firewall rule (enabled: $($builtinRule[0].Enabled)); the setup left it alone" }
+    }
+    elseif ($Firewall -eq 'Open') {
+        if ($ownRule.Count -eq 2 -and @($ownRule | Where-Object { $_.Enabled -ne 'True' }).Count -eq 0) { Pass "$When this Windows has no Remote Desktop firewall rule of its own: the setup's rule is there, as asked" }
+        else { Fail "$When the setup's firewall rule was asked for and is not there" }
+    }
+    elseif ($ownRule.Count) { Fail "$When the setup has a firewall rule that nobody asked for" }
+    else { Pass "$When this Windows has no Remote Desktop firewall rule of its own, and none was added: nobody asked for one" }
 }
-elseif ($ownRule.Count -and $ownRule[0].Enabled -eq 'True') { Pass 'this Windows has no Remote Desktop firewall rule of its own: the setup added one' }
-else { Fail 'no firewall rule lets Remote Desktop in, and the setup did not add one' }
+Test-Firewall 'after the install:'
 
 # What the engine says from inside the service
 $event = $null
@@ -190,6 +202,7 @@ if ($UpdateTag) {
     $path = [Environment]::ExpandEnvironmentVariables([string]$dll)
     $ver = if (Test-Path -LiteralPath $path) { ([string](Get-Item -LiteralPath $path).VersionInfo.ProductVersion).Trim() } else { 'no file' }
     if ($ver -eq $UpdateTag) { Pass "the installed engine says it is $ver" } else { Fail "the installed engine says it is $ver, not $UpdateTag" }
+    Test-Firewall 'after the update:'
     $svc = Get-CimInstance Win32_Service -Filter "Name='TermService'"
     $loaded = @()
     if ($svc.ProcessId) { $loaded = @(Get-Process -Id $svc.ProcessId -Module -ErrorAction SilentlyContinue | Where-Object { $_.ModuleName -ieq 'TermWrap.dll' }) }

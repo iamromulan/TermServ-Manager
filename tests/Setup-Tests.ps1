@@ -40,7 +40,10 @@ function Get-InstallProblem { return $global:Scenario.Problem }
 # The firewall is the test machine's own: never touched. NoFwRules stands for Windows Home, which has no Remote Desktop rules.
 # (The real "what does the firewall allow" is tested by itself further down, with stand-in rules.)
 $realFirewallState = ${function:Get-FirewallState}
+# OwnFwRule: this setup's rule is there already (someone asked for it earlier).
 function Open-RdpFirewall { [void]$global:Log.Add('firewall'); return [bool]$global:Scenario['NoFwRules'] }
+function Test-BuiltinFirewallRules { return (-not [bool]$global:Scenario['NoFwRules']) }
+function Test-OwnFirewallRules { return [bool]$global:Scenario['OwnFwRule'] }
 function Get-FirewallState { [pscustomobject]@{ Open = $true; Text = 'allowed (stand-in)' } }
 function Remove-OwnFirewallRules { [void]$global:Log.Add('firewall-removed') }
 function Install-EndpWrap([string]$Stage) {
@@ -59,6 +62,7 @@ function Run([hashtable]$scenario, [string]$src) {
     if (-not $global:Scenario.ContainsKey('Edition')) { $global:Scenario.Edition = 'Professional' }
     if (-not $global:Scenario.ContainsKey('Arch')) { $global:Scenario.Arch = $null }
     $State.Source = $src; $State.InstallOk = $null; $script:Threw = $null
+    $State.Firewall = if ($global:Scenario['Firewall']) { $global:Scenario['Firewall'] } else { 'Keep' }
     if (Test-Path $inst) { Remove-Item $inst -Recurse -Force }
     try { Invoke-Install } catch { $script:Threw = $_.Exception.Message }
 }
@@ -76,7 +80,7 @@ Check 'one restart' ($global:Restarts -eq 1)
 Check 'clean ran before the hook was set' ($global:Log.IndexOf('clean') -ge 0 -and $global:Log.IndexOf('clean') -lt $global:Log.IndexOf('restart#1'))
 Check 'event source registered before the hook was set' ($global:Log.IndexOf('register-source') -ge 0 -and $global:Log.IndexOf('register-source') -lt $global:Log.IndexOf('restart#1'))
 Check 'files copied' ((Test-Path (Join-Path $inst 'TermWrap.dll')) -and (Test-Path (Join-Path $inst 'Zydis.dll')))
-Check 'the firewall is looked at once the engine runs' ($global:Log.IndexOf('firewall') -gt $global:Log.IndexOf('restart#1'))
+Check 'Windows has its own firewall rules: none is added, once the engine runs' (-not $global:Log.Contains('firewall') -and $global:Log.IndexOf('firewall-removed') -gt $global:Log.IndexOf('restart#1'))
 Check 'the script itself is in the install folder' (Test-Path (Join-Path $inst 'SetupMenu.cmd'))
 Check 'Professional edition: no UmWrap, no EndpWrap' (-not $global:Reg.ContainsKey($umKey) -and -not (Test-Path (Join-Path $inst 'UmWrap.dll')) -and -not @($global:Log | Where-Object { $_ -like 'endpwrap:*' }).Count)
 Check 'no staging folder left' (@(Get-ChildItem $env:TEMP -Filter 'termwrap-setup-*' -ErrorAction SilentlyContinue).Count -eq 0)
@@ -458,6 +462,32 @@ Check 'YES, yes and Yes all mean yes' ((Ask 'YES') -and (Ask 'yes') -and (Ask ' 
 Check 'anything else is a no' (-not (Ask 'y') -and -not (Ask '') -and -not (Ask 'yess') -and -not (Ask 'no'))
 $script:Interactive = $false
 Check 'an action from a script is not asked' ((Ask 'no') -eq $true)
+
+Microsoft.PowerShell.Utility\Write-Host 'Z: Windows Home has no firewall rule for Remote Desktop: one is added only when asked for'
+Run @{ FailRestarts = @(); Problem = $null; Edition = 'Core'; NoFwRules = $true } $static64
+Check 'a new install without questions adds no rule' ($State.InstallOk -eq $true -and -not $global:Log.Contains('firewall'))
+Run @{ FailRestarts = @(); Problem = $null; Edition = 'Core'; NoFwRules = $true; Firewall = 'Open' } $static64
+Check '-Firewall Open adds it, once the engine runs' ($global:Log.IndexOf('firewall') -gt $global:Log.IndexOf('restart#1'))
+Run @{ FailRestarts = @(); Problem = $null; Edition = 'Core'; NoFwRules = $true; OwnFwRule = $true } $static64
+Check 'a rule that was asked for earlier stays over an install or update' ($global:Log.Contains('firewall'))
+Run @{ FailRestarts = @(); Problem = $null; Edition = 'Core'; NoFwRules = $true; OwnFwRule = $true; Firewall = 'Closed' } $static64
+Check '-Firewall Closed removes it' (-not $global:Log.Contains('firewall') -and $global:Log.Contains('firewall-removed'))
+Run @{ FailRestarts = @(1); Problem = $null; Edition = 'Core'; NoFwRules = $true; Firewall = 'Open' } $static64
+Check 'a failed install adds none' (-not $global:Log.Contains('firewall'))
+$global:Log.Clear(); $global:Scenario = @{ NoFwRules = $true }
+Switch-Firewall
+Check 'Settings, 7 switches it on' ($global:Log.Contains('firewall'))
+$global:Log.Clear(); $global:Scenario = @{ NoFwRules = $true; OwnFwRule = $true }
+Switch-Firewall
+Check 'and off again' (-not $global:Log.Contains('firewall') -and $global:Log.Contains('firewall-removed'))
+$global:Answers = New-Object System.Collections.Queue
+$keepReadLine = ${function:Read-Line}
+function Read-Line([string]$Prompt) { if ($global:Answers.Count) { return [string]$global:Answers.Dequeue() }; return '' }
+function Ask($answers) { $global:Answers.Clear(); foreach ($a in @($answers)) { $global:Answers.Enqueue($a) }; return (Read-YesNo 'Other computers?') }
+Check 'the question takes y and YES for yes' ((Ask 'y') -and (Ask 'YES'))
+Check 'n, no, and no answer at all are a no' (-not (Ask 'n') -and -not (Ask 'No') -and -not (Ask @()))
+Check 'anything else is asked again' ((Ask @('maybe', 'y')) -and $global:Answers.Count -eq 0)
+Set-Item function:Read-Line $keepReadLine
 
 Microsoft.PowerShell.Utility\Write-Host 'O: the file as a cmd script'
 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
