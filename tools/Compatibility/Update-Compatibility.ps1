@@ -11,13 +11,14 @@
     4. Writes COMPATIBILITY.md, compatibility.json and the summary block in README.md.
 
     "Found" means the patch search succeeded. It is not a live multi-session test on that build.
-    x64 only. Needs the normal x64 build first. Nothing on the machine is changed.
+    x64 only. Needs Zydis built first (Release MD DLL, x64); it builds patchdiff itself.
+    Nothing on the machine is changed.
 
     Run: powershell -ExecutionPolicy Bypass -File tools\Compatibility\Update-Compatibility.ps1
 #>
 param(
     [string]$Repo = (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent),
-    [string]$CacheDir = (Join-Path $env:TEMP 'termserv-corpus'),
+    [string]$CacheDir = (Join-Path $env:TEMP 'termwrap-compatibility'),
     [int]$InsiderDays = 60,       # Insider builds older than this are not listed
     [int]$InsiderPerFamily = 3,   # newest branches listed per Insider family (29xxx, 28xxx, 26xxx, ...)
     [switch]$NoWrite              # print only, do not touch the files
@@ -122,7 +123,7 @@ Write-Host "  released versions: $($releasedRows.Count), Insider branches: $($in
 # ---------------------------------------------------------------------------------------------
 $exe = Join-Path $Repo 'x64\PatchCheck\patchdiff_TermWrap.exe'
 if (-not (Test-Path $exe)) {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Repo 'tests\Patch-Regression.ps1') -Repo $Repo -BuildOnly | Out-Host
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Repo 'tools\PatchCheck\Build-PatchCheck.ps1') -Repo $Repo | Out-Host
     if (-not (Test-Path $exe)) { throw 'patchdiff_TermWrap.exe could not be built.' }
 }
 
