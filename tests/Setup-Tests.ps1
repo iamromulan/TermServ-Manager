@@ -19,6 +19,9 @@ $env:SETUPMENU_FILE = $Script
 
 # The real EndpWrap step is tested by itself at the end, with the system folders pointed elsewhere
 $realInstallEndpWrap = ${function:Install-EndpWrap}
+# The real download is tested by itself further down, with GitHub replaced by stand-ins
+$realGetRelease = ${function:Get-Release}
+$realInvokeInstall = ${function:Invoke-Install}
 
 # ---- mocks: nothing below touches the registry, a service or a system folder
 $global:Reg = @{}; $global:Log = New-Object System.Collections.ArrayList; $global:Scenario = @{}
@@ -325,7 +328,16 @@ Check 'CheckUpdate: exit code 0 when up to date' ($State.ExitCode -eq 0)
 function Get-ReleaseTags { throw 'no network' }
 Main 'CheckUpdate'
 Check 'CheckUpdate: GitHub cannot be reached is a failure, not "up to date"' ($State.ExitCode -eq 1)
-$script:Action = 'Status'; $script:AskedTag = ''
+Remove-Item (Join-Path $fake 'SetupMenu.cmd') -Force
+function Test-Admin { return $true }
+function Get-ReleaseTags { $global:Asked++; return $global:Releases }
+function Invoke-Install { $global:Log.Add("install-here:$($State.Source):$($State.Parts.UmWrap):$($State.Parts.EndpWrap)") | Out-Null; $State.InstallOk = $true }
+$global:Log.Clear(); $global:HasUm = $true; $global:HasEndp = $false
+[void](State 'v0.8.0' '2026-06-01' $older)
+Main 'Update'
+Check 'a release that brings no setup file of its own is installed by this script, from its files, with the same parts' ($global:Log.Contains("install-here:${fake}:True:False") -and $State.InstallOk -eq $true -and $null -eq $State.Parts)
+Set-Item function:Invoke-Install $realInvokeInstall
+$script:Action = 'Status'; $script:AskedTag = ''; $State.Source = $null
 
 Microsoft.PowerShell.Utility\Write-Host 'V: release folders the script downloaded are removed, and nothing else'
 $mine = Join-Path $tmp ('setupmenu-' + ('a' * 32)); $started = Join-Path $tmp ('setupmenu-' + ('b' * 32)); $other = Join-Path $tmp 'somebody-elses-folder'
@@ -397,6 +409,44 @@ Check 'only this setup''s rules (Windows Home with it installed): allowed' ($fw.
 $fw = FwState @(FwRule 'rdpwinst' $true)
 Check 'only the rules RDPWInst left: allowed' ($fw.Open -and $fw.Text -match 'RDPWInst')
 Remove-Item function:Get-NetFirewallRule
+
+Microsoft.PowerShell.Utility\Write-Host 'Y: downloading a release (GitHub is a stand-in)'
+$payload = Join-Path $tmp 'payload'; New-Item -ItemType Directory -Force -Path (Join-Path $payload 'x64') | Out-Null
+Copy-Item (Join-Path $static64 'TermWrap.dll') (Join-Path $payload 'x64\TermWrap.dll')
+$zipSrc = Join-Path $tmp 'TermWrap-9.9.zip'; Compress-Archive -Path (Join-Path $payload '*') -DestinationPath $zipSrc
+$hash = (Get-FileHash $zipSrc -Algorithm SHA256).Hash
+function Get-ReleaseAssets([string]$Release) { $global:AskedAssets++; return $global:Assets }
+function Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing) $global:Urls += $Uri; if ($OutFile) { Copy-Item $zipSrc $OutFile } else { return [pscustomobject]@{ Content = $global:SumText } } }
+function Asset([string]$name, [string]$sha = '') { [pscustomobject]@{ Name = $name; Sha256 = $(if ($sha) { $sha } else { $null }) } }
+function Download([string]$zipName, $assets, [string]$sumText = '') {
+    $script:ReleaseZip = $zipName; $global:Assets = @($assets); $global:SumText = $sumText; $global:Urls = @(); $global:AskedAssets = 0; $script:Threw = $null
+    try { return (& $realGetRelease 'v9.9') } catch { $script:Threw = $_.Exception.Message }
+}
+$keepZip = $ReleaseZip; $keepRepo = $ReleaseRepo
+$dir = Download 'TermWrap*.zip' @(Asset 'TermWrap-9.9.zip' $hash)
+Check 'a zip with a version in its name is found by the pattern' ($null -eq $script:Threw -and ($global:Urls -join ' ') -match '/releases/download/v9\.9/TermWrap-9\.9\.zip$' -and (Test-Path (Join-Path $dir 'x64\TermWrap.dll')))
+[void](Download 'TermWrap*.zip' @(Asset 'TermWrap-9.9.zip' ('0' * 64)))
+Check 'GitHub''s own SHA-256 of the file is checked: a different file is refused' ($script:Threw -match 'does not match its published SHA-256')
+$dir = Download 'TermWrap*.zip' @(Asset 'TermWrap-9.9.zip')
+Check 'a release with no checksum at all is still installed (it came over HTTPS)' ($null -eq $script:Threw -and (Test-Path (Join-Path $dir 'x64\TermWrap.dll')) -and -not (($global:Urls -join ' ') -match 'sha256'))
+$dir = Download 'TermWrap*.zip' @((Asset 'TermWrap-9.9.zip'), (Asset 'TermWrap-9.9.zip.sha256')) "$hash  TermWrap-9.9.zip"
+Check 'a .sha256 file beside the zip is used when the release has one' ($null -eq $script:Threw -and ($global:Urls -join ' ') -match 'TermWrap-9\.9\.zip\.sha256')
+[void](Download 'TermWrap*.zip' @((Asset 'TermWrap-9.9.zip'), (Asset 'TermWrap-9.9.zip.sha256')) ('1' * 64))
+Check 'and a zip that does not match it is refused' ($script:Threw -match 'does not match its published SHA-256')
+[void](Download 'TermWrap*.zip' @(Asset 'Source code.zip'))
+Check 'a release without such a zip: said so' ($script:Threw -match 'has no file named like')
+$dir = Download 'TermWrap-9.9.zip' @() "$hash  TermWrap-9.9.zip"
+Check 'a fixed zip name needs no look at the release, and its .sha256 file is required' ($null -eq $script:Threw -and $global:AskedAssets -eq 0 -and ($global:Urls -join ' ') -match 'TermWrap-9\.9\.zip\.sha256')
+[void](Download 'TermWrap-9.9.zip' @() 'not a checksum')
+Check 'a fixed name with a bad .sha256 file is refused' ($script:Threw -match 'does not match its published SHA-256')
+$script:ReleaseRepo = ''
+[void](Download 'TermWrap*.zip' @(Asset 'TermWrap-9.9.zip' $hash))
+Check 'no release address in the settings: said so, nothing is fetched' ($script:Threw -match 'has no release address' -and $global:Urls.Count -eq 0)
+$script:ReleaseZip = $keepZip; $script:ReleaseRepo = $keepRepo
+Remove-Downloads
+Remove-Item function:Invoke-WebRequest, function:Get-ReleaseAssets
+Check 'the folders of earlier installs to clean come from the settings, plus the install folder' (($WrapperDirs -contains $InstallDir) -and @($WrapperDirs | Where-Object { $_ -like '*\RDP Wrapper' }).Count -eq 1)
+Check 'started from a file, that file is the script''s own copy' ((Get-OwnFile) -eq $Script)
 
 Microsoft.PowerShell.Utility\Write-Host 'U: the question before a restart'
 function Read-Host { return $global:Typed }

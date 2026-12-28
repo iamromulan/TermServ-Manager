@@ -192,7 +192,7 @@ The engine is [TermWrap v0.7](https://github.com/llccd/TermWrap/releases/tag/v0.
 
 - The [`core-only`](https://github.com/iamromulan/TermServ-Manager/tree/core-only) branch is upstream's `master` plus only the changes that make sense for TermWrap itself: the safety fixes, the reports, the 32-bit and ARM64 work, the static build and the setup file. It keeps upstream's layout, style and build targets.
 - `main` is `core-only` plus what is specific to TermServ Manager: its name and install folder, the tests, the automatic checks, the releases, and later the service and GUI.
-- Engine changes are written on `core-only` first and offered upstream as pull requests ([#17](https://github.com/llccd/TermWrap/pull/17) is the first).
+- Engine and setup changes are written on `core-only` first and offered upstream in a pull request ([#17](https://github.com/llccd/TermWrap/pull/17)), as a clean series of commits with the same content.
 
 ## Building
 
@@ -253,9 +253,15 @@ powershell -ExecutionPolicy Bypass -File tests\Load-Check.ps1
 | `tests/` | `Setup-Tests.ps1` (the setup: installing, updating by date, the firewall, who may sign in, with the registry, services, system folders, accounts and GitHub replaced by stand-ins), `Patch-Regression.ps1` (changed bytes against the builds pinned in `tests/corpus`, for all three wrappers and architectures), `Matcher-Tests.cpp` (about 2,000 generated code shapes for the register-independent changes), `Load-Check.ps1` (the built EndpWrap loaded into 64-bit and 32-bit processes), `Arm64-Check.ps1` (the same checks on an ARM64 machine). `Live-Install.ps1` runs `SetupMenu.cmd` for real, against the Remote Desktop service, and is for throwaway machines only. |
 | `Static.props` | Settings for the static build. |
 | `tools/Compatibility/` | The scheduled compatibility check that writes `COMPATIBILITY.md` and the table above. |
-| `tools/PatchCheck/` | `patchdiff`: shows exactly which bytes a wrapper changes in a DLL, without touching the running system. `loaddiff`: loads a built wrapper into a real process and shows what it changed there. |
+| `tools/PatchCheck/` | `Build-PatchCheck.ps1` builds `patchdiff` for the compatibility check. `patchdiff`: shows exactly which bytes a wrapper changes in a DLL, without touching the running system. `loaddiff`: loads a built wrapper into a real process and shows what it changed there. |
 | `tools/Package/` | `New-Package.ps1`: puts the release zip together from what the build machines produced. |
 | `.github/workflows/` | `build.yml`: build, test, package, install from the package, and for a version tag publish the release and install it once more from the internet. `compatibility.yml`: the scheduled check. |
+
+## Contributors
+
+- [iamromulan](https://github.com/iamromulan): TermServ Manager
+- [llccd](https://github.com/llccd): TermWrap, the engine this is built on
+- bobo and [Black-Seraph](https://github.com/Black-Seraph): TermWrap
 
 ## Credits
 
