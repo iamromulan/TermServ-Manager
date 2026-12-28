@@ -56,7 +56,7 @@ It asks for administrator rights, downloads the latest release and shows a menu:
 
 Or download a release, put `SetupMenu.cmd` (from the `setup` folder) next to the dlls and double-click it.
 
-Install copies the dlls for your architecture to "%ProgramFiles%\TermWrap\" and restarts the Remote Desktop service, no reboot needed. Remote Desktop sessions are disconnected for about half a minute, so run it from the console if you can. An earlier RDP Wrapper or TermWrap install is removed first, with a backup under "%ProgramData%\TermWrap\backups". If Remote Desktop does not come back, the stock Windows service is put back.
+Install copies the dlls for your architecture to "%ProgramFiles%\TermWrap\" and restarts the Remote Desktop service, no reboot needed. Remote Desktop sessions are disconnected for about half a minute, so run it from the console if you can. An earlier RDP Wrapper or TermWrap install is removed first (also one made by hand in "%ProgramFiles%\RDP Wrapper\"), with a backup under "%ProgramData%\TermWrap\backups". If Remote Desktop does not come back, the stock Windows service is put back.
 
 Some release dlls need the [Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist); the script says so when it is missing. A static build (see below) does not.
 
@@ -66,21 +66,13 @@ On Windows Home the script also adds a firewall rule for Remote Desktop (Home ha
 
 For scripts: `SetupMenu.cmd -Action Status | Install | Update | CheckUpdate | Uninstall` run without questions. `-Extras All` or `-Extras None` decides about UmWrap and EndpWrap whatever the edition, `-Source <folder>` takes the dlls from that folder.
 
-### Install manually
-
-First, ensure [Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) is installed
-
-Copy the dlls for your architecture to "%ProgramFiles%\RDP Wrapper\" and merge "Install_termwrap_umwrap.reg" or "Install_termwrap_only.reg", then reboot system
-
 ### Update
 
 Choose Update in the menu, or run `SetupMenu.cmd -Action Update`. The latest release is installed when it was published after the installed build was made. Every dll carries what it was built from: its product version is the release tag (`v0.7`) for a build of exactly that tag, and `v0.7-12-gabcdef12` for any other build.
 
 ### Uninstall
 
-Choose Uninstall in the menu. It goes back to stock Windows and leaves Remote Desktop turned on.
-
-Manually: merge "Revert_to_default.reg" and reboot system, then delete files in "%ProgramFiles%\RDP Wrapper\"
+Choose Uninstall in the menu, or run `SetupMenu.cmd -Action Uninstall`. It goes back to stock Windows and leaves Remote Desktop turned on.
 
 ### Event log
 
@@ -108,7 +100,7 @@ To enable remote desktop USB redirection, additional group policy settings are r
 
 Just like UmWrap, EndpWrap is only needed on server and home editions. It gets loaded in all applications that play/record remote audio, and may cause some tricky applications to stuck or crash.
 
-The setup script installs it from a static build. To do it manually, both the x64 `EndpWrap.dll` and `Zydis.dll` need to be copied to the system32 folder. The x86 `EndpWrap.dll` and `Zydis.dll` also need to be copied to the syswow64 folder. After that, change the following registry entry from `rdpendp.dll` to `EndpWrap.dll`:
+The setup script installs it from a static build: `EndpWrap.dll` goes to the system32 folder, the x86 one to the syswow64 folder, and this registry entry is changed from `rdpendp.dll` to `EndpWrap.dll`:
 
 `HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp\AudioEnumeratorDll`
 
@@ -126,7 +118,7 @@ Output is in `x64\ReleaseStatic\`. Do the normal build first, then build the sta
 
 ### Releases
 
-Pushing a tag `v*` builds the static dlls for x64, x86 and ARM64, installs them with the setup script on an x64 and an ARM64 machine, and publishes one zip (`.github/workflows/build.yml`). The zip holds `x64\`, `x86\`, `arm64\` and `SetupMenu.cmd`. The `.reg` files are not in the repository, so they are not in the zip.
+Pushing a tag `v*` builds the static dlls for x64, x86 and ARM64, installs them with the setup script on an x64 and an ARM64 machine, and publishes one zip (`.github/workflows/build.yml`). The zip holds `x64\`, `x86\`, `arm64\` and `SetupMenu.cmd`.
 
 ## Contributors
 
