@@ -124,6 +124,10 @@ msbuild TermWrap.sln /p:Configuration=Release /p:Platform=x64 /p:StaticZydis=tru
 
 Output is in `x64\ReleaseStatic\`. Do the normal build first, then build the static Zydis library; the commands are at the top of `Static.props`. The ARM64 projects take the same switch (output in `ARM64\ReleaseStatic\`).
 
+### Releases
+
+Pushing a tag `v*` builds the static dlls for x64, x86 and ARM64, installs them with the setup script on an x64 and an ARM64 machine, and publishes one zip (`.github/workflows/build.yml`). The zip holds `x64\`, `x86\`, `arm64\` and `SetupMenu.cmd`. The `.reg` files are not in the repository, so they are not in the zip.
+
 ## Contributors
 
 - [llccd](https://github.com/llccd): author
