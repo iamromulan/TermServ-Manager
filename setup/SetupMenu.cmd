@@ -15,7 +15,8 @@
 
     Where the dlls come from:
       * the folder the file is in (an unpacked release, or the install folder), or -Source
-      * otherwise the newest release is downloaded, checked against its SHA-256 and unpacked
+      * otherwise the latest release is downloaded and unpacked. Its SHA-256 is checked when the
+        release publishes one.
 
     It installs what this Windows needs: the dlls for its architecture (x64, x86 or ARM64), and
     UmWrap and EndpWrap only on the editions that lack the features they add (Home and Server).
@@ -71,7 +72,6 @@
 
 .NOTES
     TermWrap is by llccd and contributors: https://github.com/llccd/TermWrap
-    This script was contributed from TermServ Manager: https://github.com/iamromulan/TermServ-Manager
     Windows PowerShell 5.1, which every supported Windows has.
 #>
 [CmdletBinding()]
@@ -95,14 +95,21 @@ param(
 # ---------------------------------------------------------------------------------------------
 $Default = @{
     ProductName = 'TermWrap'
-    InstallDir  = '%ProgramFiles%\RDP Wrapper'
+    InstallDir  = '%ProgramFiles%\TermWrap'
     DataDir     = '%ProgramData%\TermWrap'
-    # "Install from the internet" downloads <ReleaseZip> and <ReleaseZip>.sha256 from this
-    # repository's newest release on GitHub
+    # Folders of earlier installs. Install and Uninstall remove them along with InstallDir.
+    LegacyDirs  = @('%ProgramFiles%\RDP Wrapper')
+    # Where the releases are: <owner>/<repository> on GitHub. Empty: no downloads and no Update.
     ReleaseRepo = 'llccd/TermWrap'
-    ReleaseZip  = 'TermWrap.zip'
+    # The zip in a release. With a fixed name, <name>.sha256 must be beside it and is checked.
+    # With wildcards the name is looked up in the release, and a checksum is checked when the
+    # release has one.
+    ReleaseZip  = 'TermWrap*.zip'
+    # Where this script can be fetched from when it was started with "irm <address> | iex", and so
+    # has no file of its own. Empty: the copy inside the release zip.
+    ScriptUrl   = 'https://raw.githubusercontent.com/llccd/TermWrap/master/setup/SetupMenu.cmd'
     # Filled in when a release is packaged. That copy of the script then downloads the release it
-    # came with, so the script and the dlls always match. Empty: the newest release.
+    # came with, so the script and the dlls always match. Empty: the latest release.
     ReleaseTag  = ''
     CreditLine  = 'TermWrap by llccd and contributors - https://github.com/llccd/TermWrap'
 }
@@ -118,6 +125,7 @@ if (-not $DataDir)     { $DataDir = [Environment]::ExpandEnvironmentVariables($D
 $ReleaseRepo = $Default.ReleaseRepo
 $ReleaseZip  = $Default.ReleaseZip
 $ReleaseTag  = $Default.ReleaseTag
+$ScriptUrl   = $Default.ScriptUrl
 $AskedTag    = $Tag               # what -Tag said, before the script's own release is filled in
 if (-not $Tag) { $Tag = $ReleaseTag }
 $CreditLine  = $Default.CreditLine
@@ -136,7 +144,7 @@ $ScriptName  = 'SetupMenu.cmd'
 
 # Changed while the script runs. A table, so the functions below can change it whatever scope
 # they run in (the file is started as a script block, where $script: is not this scope).
-$State = @{ Source = $Source; InstallOk = $false; ExitCode = 0; Leave = $false; Temp = @(); Started = $null }
+$State = @{ Source = $Source; InstallOk = $false; ExitCode = 0; Leave = $false; Temp = @(); Started = $null; OwnFile = $null; Parts = $null }
 
 $Stock = @{
     TermService  = '%SystemRoot%\System32\termsrv.dll'
@@ -164,8 +172,7 @@ $EventSource    = 'TermWrap'
 $EventSourceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\$EventSource"
 
 # Folders and loose files that RDP Wrapper-style tools leave behind
-$WrapperDirs  = @((Join-Path $env:ProgramFiles 'RDP Wrapper'), (Join-Path $env:ProgramFiles 'TermServ-Manager'),
-                  (Join-Path $env:ProgramFiles 'TermServ Manager'), $InstallDir) | Select-Object -Unique
+$WrapperDirs  = @(@($Default.LegacyDirs | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') }) + $InstallDir) | Select-Object -Unique
 $WrapperFiles = @(
     (Join-Path $Sys32 'rdpwrap.dll'), (Join-Path $Sys32 'rdpwrap.ini'),
     (Join-Path $Sys32 'TermWrap.dll'), (Join-Path $Sys32 'UmWrap.dll'),
@@ -852,43 +859,102 @@ function Find-Source {
         }
     }
     $script = Join-Path $src.Dir $ScriptName
-    $src.Script = if (Test-Path -LiteralPath $script -PathType Leaf) { $script } else { $ScriptFile }
+    # The script that goes into the install folder: the one beside the dlls, or this one
+    $src.Script = if (Test-Path -LiteralPath $script -PathType Leaf) { $script } else { Get-OwnFile }
     return $src
 }
 
+function Get-ReleaseAssets([string]$Release) {
+    # The files of one release: name, and GitHub's own SHA-256 of the file where it gives one
+    $r = Invoke-RestMethod -Uri "https://api.github.com/repos/$ReleaseRepo/releases/tags/$Release" -Headers @{ 'User-Agent' = 'SetupMenu'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 20
+    return @($r.assets | ForEach-Object {
+        $digest = if ($_.PSObject.Properties['digest'] -and $_.digest -match '^sha256:([0-9A-Fa-f]{64})$') { $Matches[1] } else { $null }
+        [pscustomobject]@{ Name = [string]$_.name; Sha256 = $digest }
+    })
+}
+
 function Get-Release([string]$Release = $Tag) {
-    # Download the release zip, check it against its published SHA-256, unpack it. Returns the folder.
+    # Download the release zip, check it, unpack it. Returns the folder.
     # No release named: the latest one, which is the one published last.
+    if (-not $ReleaseRepo) { throw "This copy of $ScriptName has no release address. Put the dlls in its folder, or name a folder with -Source." }
     if (-not $Release) {
         try { $latest = Select-LatestRelease (Get-ReleaseTags); if ($latest) { $Release = $latest.Tag } } catch { }
     }
     $base = if ($Release) { "https://github.com/$ReleaseRepo/releases/download/$Release" } else { "https://github.com/$ReleaseRepo/releases/latest/download" }
-    $dir = Join-Path $env:TEMP ('setupmenu-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $State.Temp += $dir
-    $zip = Join-Path $dir $ReleaseZip
-    Write-Step "Downloading $base/$ReleaseZip"
+    $name = $ReleaseZip
+    $want = $null          # the SHA-256 the zip must have, once known
+    $sumFile = $true       # is there a <zip>.sha256 beside it?
+    if ($ReleaseZip -match '[*?]') {
+        # The zip's name is not fixed: look at what the release holds
+        if (-not $Release) { throw "Could not find out which release of $ReleaseRepo is the latest. Download the zip yourself, unpack it and run $ScriptName from that folder." }
+        try { $assets = @(Get-ReleaseAssets $Release) }
+        catch { throw "Could not ask GitHub what release $Release of $ReleaseRepo holds ($($_.Exception.Message)). Download the zip yourself, unpack it and run $ScriptName from that folder." }
+        $asset = $assets | Where-Object { $_.Name -like $ReleaseZip } | Select-Object -First 1
+        if (-not $asset) { throw "Release $Release of $ReleaseRepo has no file named like $ReleaseZip." }
+        $name = $asset.Name
+        $want = $asset.Sha256
+        $sumFile = [bool]($assets | Where-Object { $_.Name -eq "$name.sha256" })
+    }
+    $dir = New-DownloadDir
+    $zip = Join-Path $dir $name
+    Write-Step "Downloading $base/$name"
     $oldProgress = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri "$base/$ReleaseZip" -OutFile $zip -UseBasicParsing
-        $sum = (Invoke-WebRequest -Uri "$base/$ReleaseZip.sha256" -UseBasicParsing).Content
+        Invoke-WebRequest -Uri "$base/$name" -OutFile $zip -UseBasicParsing
+        if ($sumFile) {
+            $sum = (Invoke-WebRequest -Uri "$base/$name.sha256" -UseBasicParsing).Content
+            if ($sum -is [byte[]]) { $sum = [Text.Encoding]::ASCII.GetString($sum) }
+            $want = (([string]$sum).Trim() -split '\s+')[0]
+        }
     } catch {
-        throw "Could not download $ReleaseZip from $base ($($_.Exception.Message)). Download the zip yourself, unpack it and run $ScriptName from that folder."
+        throw "Could not download $name from $base ($($_.Exception.Message)). Download the zip yourself, unpack it and run $ScriptName from that folder."
     } finally {
         $ProgressPreference = $oldProgress
     }
-    if ($sum -is [byte[]]) { $sum = [Text.Encoding]::ASCII.GetString($sum) }
-    $want = (([string]$sum).Trim() -split '\s+')[0]
     $got = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-    if ($want -notmatch '^[0-9A-Fa-f]{64}$' -or $got -ine $want) {
-        throw "The downloaded $ReleaseZip does not match its published SHA-256 (got $got). Nothing was installed."
+    if ($sumFile -or $want) {
+        if ($want -notmatch '^[0-9A-Fa-f]{64}$' -or $got -ine $want) {
+            throw "The downloaded $name does not match its published SHA-256 (got $got). Nothing was installed."
+        }
+        Write-Ok "Downloaded, SHA-256 matches ($got)"
+    } else {
+        Write-Bad "Downloaded $name over HTTPS from GitHub. This release publishes no checksum to check it against (SHA-256 $got)."
     }
-    Write-Ok "Downloaded, SHA-256 matches ($got)"
     $out = Join-Path $dir 'files'
     Expand-Archive -LiteralPath $zip -DestinationPath $out -Force
     return $out
+}
+
+function New-DownloadDir {
+    $dir = Join-Path $env:TEMP ('setupmenu-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path (Join-Path $dir 'files') | Out-Null
+    $State.Temp += $dir
+    return $dir
+}
+
+function Get-OwnFile {
+    # A file of this script. Started from a file, that file. Piped to iex there is none: it is
+    # fetched once, from ScriptUrl or from the release zip. $null when neither gives one.
+    if ($ScriptFile) { return $ScriptFile }
+    if ($State.OwnFile) { return $State.OwnFile }
+    $file = $null
+    try {
+        if ($ScriptUrl) {
+            $file = Join-Path (Join-Path (New-DownloadDir) 'files') $ScriptName
+            $oldProgress = $ProgressPreference
+            $ProgressPreference = 'SilentlyContinue'
+            try {
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+                Invoke-WebRequest -Uri $ScriptUrl -OutFile $file -UseBasicParsing
+            } finally { $ProgressPreference = $oldProgress }
+        } elseif ($ReleaseRepo) {
+            $file = Join-Path (Get-Release) $ScriptName
+        }
+    } catch { $file = $null }
+    if ($file -and (Test-Path -LiteralPath $file -PathType Leaf)) { $State.OwnFile = $file }
+    return $State.OwnFile
 }
 
 function Get-SourceOrRelease {
@@ -921,6 +987,8 @@ function Get-Plan($Src) {
     $auto = ($Extras -eq 'Auto' -and $ed.NeedsExtras)
     $wantUm = [bool]$WithUmWrap -or $Extras -eq 'All' -or $auto
     $wantEndp = [bool]$WithEndpWrap -or $Extras -eq 'All' -or $auto
+    # An update installs the parts that are installed now, whatever the edition
+    if ($State.Parts) { $wantUm = [bool]$State.Parts.UmWrap; $wantEndp = [bool]$State.Parts.EndpWrap }
     $notes = @()
 
     $um = $false
@@ -1548,18 +1616,24 @@ function Show-UpdateState($s) {
 }
 
 function Invoke-Update([string]$Release) {
-    # Fetch that release and let its own SetupMenu.cmd install it: a newer release may install
-    # differently than this script knows. The same parts stay installed as now.
+    # Fetch that release and install it over what is there, with the same parts as now.
+    # A release that brings its own SetupMenu.cmd is installed by that one: it may install
+    # differently than this script knows. Otherwise this script installs its files.
     $extras = Get-InstalledExtras
-    $setupArgs = '-Action Install -Extras None'
-    if ($extras.UmWrap) { $setupArgs += ' -WithUmWrap' }
-    if ($extras.EndpWrap) { $setupArgs += ' -WithEndpWrap' }
     $dir = Get-Release $Release
     $new = Join-Path $dir $ScriptName
-    if (-not (Test-Path -LiteralPath $new -PathType Leaf)) { throw "Release $Release has no $ScriptName." }
-    Write-Step "Installing $Release with its own $ScriptName"
-    & $env:ComSpec /c "`"$new`" $setupArgs" | Out-Host
-    $State.InstallOk = ($LASTEXITCODE -eq 0)
+    if (Test-Path -LiteralPath $new -PathType Leaf) {
+        $setupArgs = '-Action Install -Extras None'
+        if ($extras.UmWrap) { $setupArgs += ' -WithUmWrap' }
+        if ($extras.EndpWrap) { $setupArgs += ' -WithEndpWrap' }
+        Write-Step "Installing $Release with its own $ScriptName"
+        & $env:ComSpec /c "`"$new`" $setupArgs" | Out-Host
+        $State.InstallOk = ($LASTEXITCODE -eq 0)
+    } else {
+        $State.Source = $dir
+        $State.Parts = $extras
+        try { Invoke-Install } finally { $State.Parts = $null }
+    }
     if ($State.InstallOk) { Write-Ok "Updated to $Release." } else { Write-Fail "The update to $Release did not succeed; see above." }
 }
 
@@ -1699,13 +1773,10 @@ function Invoke-Main {
             return
         }
         # Ask for administrator rights and continue in the new window. With no file to start
-        # (the text was piped to iex), the release is downloaded first and its copy is started.
-        $file = $ScriptFile
+        # (the text was piped to iex), a copy of the script is fetched first and that is started.
         try {
-            if (-not $file) {
-                $file = Join-Path (Get-Release) $ScriptName
-                if (-not (Test-Path -LiteralPath $file)) { throw "The release has no $ScriptName." }
-            }
+            $file = Get-OwnFile
+            if (-not $file) { throw "no copy of $ScriptName could be fetched. Download it, then start it with a double-click." }
             Start-Process -FilePath $env:ComSpec -Verb RunAs -ArgumentList ('/c ""{0}" {1}"' -f $file, (Get-RelaunchArguments)) | Out-Null
             # That copy is running now: its folder must stay (it removes it itself when it ends)
             $State.Started = Split-Path (Split-Path $file -Parent) -Parent
