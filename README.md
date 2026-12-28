@@ -58,7 +58,7 @@ Or download a release, put `SetupMenu.cmd` (from the `setup` folder) next to the
 
 Install copies the dlls for your architecture to "%ProgramFiles%\TermWrap\" and restarts the Remote Desktop service, no reboot needed. Remote Desktop sessions are disconnected for about half a minute, so run it from the console if you can. An earlier RDP Wrapper or TermWrap install is removed first, with a backup under "%ProgramData%\TermWrap\backups". If Remote Desktop does not come back, the stock Windows service is put back.
 
-The release dlls need the [Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist); the script says so when it is missing. A static build (see below) does not.
+Some release dlls need the [Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist); the script says so when it is missing. A static build (see below) does not.
 
 UmWrap and EndpWrap are only needed on server and home editions, Professional/Enterprise editions already has the features enabled. The script installs them there by itself; EndpWrap only from a static build.
 
