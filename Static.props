@@ -33,12 +33,16 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
-      <PreprocessorDefinitions>ZYDIS_STATIC_BUILD;ZYCORE_STATIC_BUILD;TERMWRAP_STATIC_CRT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>ZYDIS_STATIC_BUILD;ZYCORE_STATIC_BUILD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <AdditionalDependencies Condition="'$(ZydisStaticDir)'!=''">$(ZydisStaticDir)Zydis.lib;$(CoreLibraryDependencies)</AdditionalDependencies>
+      <!-- ARM64: do not link the msvcrt.dll import library next to the static C runtime -->
+      <AdditionalDependencies Condition="'$(Platform)'=='ARM64' or '$(Platform)'=='ARM64EC'">$(CoreLibraryDependencies)</AdditionalDependencies>
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
       <EntryPointSymbol></EntryPointSymbol>
+      <!-- x86: the static C runtime has the exception handler, so keep the SafeSEH table -->
+      <ImageHasSafeExceptionHandlers Condition="'$(Platform)'=='Win32'">true</ImageHasSafeExceptionHandlers>
     </Link>
   </ItemDefinitionGroup>
 </Project>
