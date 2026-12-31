@@ -132,7 +132,7 @@ Does the engine find its changes in current Windows builds? A scheduled job chec
 | Channel | Status |
 |---|---|
 | Released Windows 10 and 11 | ✅ 10 of 10 checked builds: all patches found |
-| Insider Preview | ✅ 3 of 3 checked builds: all patches found. 5 more could not be checked |
+| Insider Preview | ✅ 4 of 4 checked builds: all patches found. 3 more could not be checked |
 
 Details per build: [COMPATIBILITY.md](COMPATIBILITY.md). This table is updated by a scheduled check; "found" means the patch search succeeded on that build's `termsrv.dll`, not that it was tested live.
 <!-- compatibility:end -->

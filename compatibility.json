@@ -179,24 +179,13 @@
                    {
                        "Channel":  "Insider",
                        "Label":  "Insider 26320.10270",
-                       "Version":  "10.0.26100.6",
-                       "Status":  "error",
-                       "Regions":  0,
-                       "Notes":  "Microsoft\u0027s server does not have this file (often a build\u0027s base file that a later update replaces)",
+                       "Version":  "10.0.26100.10270",
+                       "Status":  "ok",
+                       "Regions":  13,
+                       "Notes":  "",
                        "Detail":  "Windows 11 Insider Preview Feature Update (26320.10270)",
-                       "Key":  "F2A0F4F112c000",
-                       "Sha256":  "A7EC22E78D9C0A9AFF30EF4535CC7AAEB20E8CE75FF97306813AC6F95E0C4F74"
-                   },
-                   {
-                       "Channel":  "Insider",
-                       "Label":  "Insider 26220.9836",
-                       "Version":  "10.0.26100.6",
-                       "Status":  "error",
-                       "Regions":  0,
-                       "Notes":  "Microsoft\u0027s server does not have this file (often a build\u0027s base file that a later update replaces)",
-                       "Detail":  "Windows 11 Insider Preview Feature Update (26220.9836)",
-                       "Key":  "F2A0F4F112c000",
-                       "Sha256":  "A7EC22E78D9C0A9AFF30EF4535CC7AAEB20E8CE75FF97306813AC6F95E0C4F74"
+                       "Key":  "117ADE3C14a000",
+                       "Sha256":  "87C2723489488FFF369E1FFA4A7E8BCED61493AB756052DB3A3583B283CD4280"
                    }
                ]
 }

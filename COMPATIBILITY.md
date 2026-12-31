@@ -33,8 +33,7 @@ The newest build of each Insider branch seen in the last 60 days. The index some
 | Insider 28120.3722 | 10.0.28000.7 | ❔ not checked | Microsoft's server does not have this file (often a build's base file that a later update replaces) |
 | Insider 28020.3805 | 10.0.28000.7 | ❔ not checked | Microsoft's server does not have this file (often a build's base file that a later update replaces) |
 | Insider 26340.10280 | 10.0.26100.6 | ❔ not checked | Microsoft's server does not have this file (often a build's base file that a later update replaces) |
-| Insider 26320.10270 | 10.0.26100.6 | ❔ not checked | Microsoft's server does not have this file (often a build's base file that a later update replaces) |
-| Insider 26220.9836 | 10.0.26100.6 | ❔ not checked | Microsoft's server does not have this file (often a build's base file that a later update replaces) |
+| Insider 26320.10270 | 10.0.26100.10270 | ✅ all patches found |  |
 
 Build lists come from [Winbindex](https://winbindex.m417z.com/) (used as an index only). Every file is downloaded from Microsoft's symbol server and checked against the listed SHA-256. When Microsoft serves a newer file of the same branch instead, that file is tested and the Notes column says so.
 
